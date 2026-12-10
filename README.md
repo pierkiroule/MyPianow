@@ -61,3 +61,11 @@ Le stockage navigateur n’est pas une sauvegarde indépendante. Suppression des
 Tests locaux : `npm test` et build. Tests navigateur : `npx playwright install chromium chrome msedge`, puis `npm run test:browser` ; les tests audio utilisent de vraies API Web Audio et un **USB/MIDI simulé explicitement dans les seules fixtures QA**. Chrome et Edge sont exécutés sous Linux en CI ; cela ne constitue pas un essai Windows/Yamaha. Aucune simulation n’est injectée dans l’application.
 
 Le changement audible de réverbération sur CLP-825/firmware 1.02 et l’ancien prototype monofichier ont été confirmés par l’utilisateur. Cette version Desktop Studio doit être validée sur le PC et le piano. Pas d’affiliation avec Yamaha. Audit de provenance/licences à terminer avant une distribution commerciale propriétaire.
+
+## PiaNow •° : piano sensible au monde
+
+La scène `/pianow/` expérimente des peaux qui transforment un signal de milieu en réponse musicale. Le clavier écran fonctionne sans matériel. Sous la peau, on peut modifier le tempérament et créer une peau à partir d’un souffle simulé, d’une vidéo muette ou d’un micro activé volontairement. Le travail de vidéo repose sur la différence entre images successives, et non sur la reconnaissance de gestes ou de personnes.
+
+Les clips conservent localement les notes, pédales, signaux horodatés, réponses et l’état de la peau. Les médias sources ne sont ni inclus dans le mix, ni stockés. La première scène permet de garder, déplacer, superposer et réinterpréter un passage. Nourrir le piano est un choix après export : il modifie progressivement la préférence de registre des réponses futures, sans réécrire les clips. Un descendant hérite du tempérament et des peaux, pas des morceaux.
+
+En mode Yamaha, garder Local Control activé, connecter les ports MIDI et choisir explicitement l’entrée USB. L’export rejoue via MIDI et capture en temps réel le PCM renvoyé en USB. Le retour humide de l’effet est facultatif. Déconnecter la réinjection matérielle avec Audio Loopback Off. Le routage, la latence et le calage USB restent à valider sur le CLP-825 physique. La capture actuelle est un retour stéréo, pas un rendu par piste.

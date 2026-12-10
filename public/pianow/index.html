@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#181c17" />
+    <title>PiaNow •° — Un piano sensible au monde</title>
+    <link rel="stylesheet" href="./scene.css" />
+    <script type="module" src="./scene.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a class="brand" href="./">PiaNow •°</a><a href="../">Studio USB ↗</a>
+      </header>
+      <section class="hero" aria-labelledby="name">
+        <div class="organism" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </div>
+        <div class="nameplate">
+          <p class="eyebrow">Un piano sensible au monde</p>
+          <h1 id="name">Lichen</h1>
+          <p id="subtitle">Branches · Patient</p>
+        </div>
+      </section>
+      <p id="status" role="status" aria-live="polite">
+        Pose quelques notes. Laisse un silence. Écoute ce qui te revient.
+      </p>
+      <div id="keys" class="keys" aria-label="Clavier de démonstration"></div>
+      <div class="actions">
+        <button id="keep" class="primary">Garder le passage</button
+        ><button id="listen">Écouter</button
+        ><button id="export">Exporter WAV</button>
+      </div>
+      <details id="score">
+        <summary>Composition <span id="count"></span></summary>
+        <ol id="clips"></ol>
+      </details>
+      <details id="settings">
+        <summary>Sous la peau <span aria-hidden="true">•°</span></summary>
+        <div class="settings">
+          <label>Ta lignée<select id="lineage"></select></label
+          ><button id="child">Faire naître un descendant</button
+          ><label
+            >Nom de ton piano<input
+              id="rename"
+              maxlength="24"
+              value="Lichen" /></label
+          ><label
+            >Tempérament<select id="temper">
+              <option value="patient">Patient</option>
+              <option value="curieux">Curieux</option>
+              <option value="discret">Discret</option>
+            </select></label
+          >
+          <label>Peau<select id="skin"></select></label
+          ><button id="newSkin">Créer une peau</button>
+          <fieldset id="skinBuilder" hidden>
+            <legend>Nouvelle peau</legend>
+            <label
+              >Nom<input
+                id="skinName"
+                maxlength="28"
+                placeholder="Peau dansante" /></label
+            ><label
+              >Ce qu’elle sent<select id="source">
+                <option value="demo">Souffle simulé</option>
+                <option value="video">Mouvement dans une vidéo</option>
+                <option value="mic">Impulsions d’un micro</option>
+              </select></label
+            ><label
+              >Ce qu’elle transforme<select id="mapping">
+                <option value="top">Reprend la note haute</option>
+                <option value="low">Reprend la note basse</option>
+                <option value="echo">Reprend la note à l’octave haute</option>
+                <option value="halo">Ouvre un halo d’écho</option>
+              </select></label
+            ><button id="saveSkin">Faire naître la peau</button>
+          </fieldset>
+          <label
+            >Vidéo muette à sentir<input
+              id="video"
+              type="file"
+              accept="video/*" /></label
+          ><button id="mic">Écouter le micro</button
+          ><button id="midi">Relier le MIDI Yamaha</button
+          ><label
+            >Entrée MIDI<select id="midiIn">
+              <option value="">Aucune</option>
+            </select></label
+          ><label
+            >Sortie MIDI<select id="midiOut">
+              <option value="">Aucune</option>
+            </select></label
+          >
+          <button id="audioInputs">Détecter les entrées audio</button
+          ><label
+            >Capture du Yamaha<select id="audioIn">
+              <option value="">Choisir l’entrée USB</option>
+            </select></label
+          >
+          <button id="monitor">Activer le halo USB en direct</button
+          ><label
+            >Sortie WAV<select id="renderMode">
+              <option value="demo">Piano de démo</option>
+              <option value="yamaha">Moteur Yamaha par USB</option>
+            </select></label
+          >
+          <button id="feed" disabled>Nourrir Lichen du dernier export</button>
+          <p id="memory" class="note">Rien à transmettre pour l’instant.</p>
+          <p class="note">
+            La vidéo n’entre pas dans le mix. Seul son mouvement reste dans les
+            clips. Pour le jeu direct, garde Local Control activé et ne renvoie
+            pas les notes jouées au clavier. Pour capturer le Yamaha,
+            sélectionne explicitement son entrée USB et désactive Audio
+            Loopback.
+          </p>
+        </div>
+      </details>
+      <footer>
+        PiaNow •° <span>Tu poses les notes. Le monde fait bouger l’encre.</span>
+      </footer>
+    </main>
+  </body>
+</html>

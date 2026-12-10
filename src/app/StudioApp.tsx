@@ -646,6 +646,12 @@ export default function App() {
           <sup>•°</sup>
         </a>
         <div className="header-right">
+          <a
+            className="quiet"
+            href={import.meta.env.BASE_URL + "pianow/index.html"}
+          >
+            Piano vivant •°
+          </a>
           <span className="privacy">Sur votre appareil</span>
           {install && (
             <button
