@@ -1,6 +1,6 @@
 import {impulse} from "../engine/dsp/effects";
 export type FX = "reverb"|"delay"|"glitch";
-export type Event = {t:number; midi:number[]} | {t:number; fx:FX; value:number};
+export type Event = {t:number; midi:number[]} | {t:number; fx:FX; value:number; fade?:number};
 export type Track = {id:string; name:string; events:Event[]; duration:number; volume:number; muted:boolean};
 export const blankTrack=(name:string):Track=>({id:crypto.randomUUID(),name,events:[],duration:0,volume:0.8,muted:false});
 const impulses=new WeakMap<BaseAudioContext,AudioBuffer>();
@@ -13,9 +13,26 @@ function pianoWave(ctx:BaseAudioContext){
 export function validMidi(data:number[]){
   return data.length>=2&&data.length<=3&&Number.isInteger(data[0])&&data[0]>=128&&data[0]<240&&data.slice(1).every(n=>Number.isInteger(n)&&n>=0&&n<=127)&&((data[0]&224)===192?data.length===2:data.length===3);
 }
+export const FX_FADES:Record<FX,{in:number;out:number}>={reverb:{in:.45,out:1.2},delay:{in:.3,out:.9},glitch:{in:.12,out:.55}};
+type Ramp={from:number;to:number;start:number;end:number};
+export function rampValue(r:Ramp,t:number){return t<=r.start?r.from:t>=r.end?r.to:r.from+(r.to-r.from)*(t-r.start)/(r.end-r.start);}
+export class SmoothParam{
+ private last?:Ramp;
+ constructor(private p:AudioParam,private initial:number){}
+ to(value:number,t:number,duration:number){
+  const from=this.last?rampValue(this.last,t):this.initial;
+  // Truncate the previous ramp at its interpolated value, even in offline scheduling.
+  this.p.cancelScheduledValues(t);
+  if(this.last&&t<this.last.end)this.p.linearRampToValueAtTime(from,t);else this.p.setValueAtTime(from,t);
+  this.p.linearRampToValueAtTime(value,t+duration);
+  this.last={from,to:value,start:t,end:t+duration};
+ }
+}
 export class PianoBus {
   input:GainNode; volume:GainNode;
   private wet:GainNode; private echo:GainNode; private feed:GainNode; private repeatInput:GainNode; private repeatFeedback:GainNode; private repeatWet:GainNode;
+  private smooth=new Map<AudioParam,SmoothParam>();
+  private targets:Record<FX,number>={reverb:0,delay:0,glitch:0};
   private voices=new Map<string,{gain:GainNode;osc:OscillatorNode[];start:number;held:boolean}>();
   private pedal=new Set<number>(); private nodes:AudioNode[]=[]; private active=new Set<OscillatorNode>(); private disposed=false;
   constructor(private ctx:BaseAudioContext,output:AudioNode,bpm:number,volume:number){
@@ -30,11 +47,27 @@ export class PianoBus {
     this.repeatInput=g(1);this.repeatFeedback=g(0);this.repeatWet=g(0);
     this.input.connect(this.repeatInput).connect(repeat);repeat.connect(this.repeatFeedback).connect(repeat);repeat.connect(this.repeatWet).connect(this.volume);
   }
-  fx(key:FX,value:number,t=this.ctx.currentTime){
-    if(this.disposed||!Number.isFinite(value))return; const v=Math.max(0,Math.min(1,value)); const ramp=(p:AudioParam,n:number)=>p.setTargetAtTime(n,t,.008);
+  fx(key:FX,value:number,t=this.ctx.currentTime,fade?:number){
+    if(this.disposed||!Number.isFinite(value))return;
+    const v=Math.max(0,Math.min(1,value)),previous=this.targets[key];if(v===previous)return;
+    this.targets[key]=v;t=Math.max(this.ctx.currentTime,t);
+    const duration=typeof fade==="number"&&Number.isFinite(fade)?Math.max(.02,Math.min(3,fade)):v>previous?FX_FADES[key].in:FX_FADES[key].out;
+    const ramp=(p:AudioParam,n:number)=>{let smooth=this.smooth.get(p);if(!smooth){smooth=new SmoothParam(p,p.value);this.smooth.set(p,smooth);}smooth.to(n,t,duration);};
     if(key==="reverb")ramp(this.wet.gain,v*.65);
     if(key==="delay"){ramp(this.echo.gain,v*.7);ramp(this.feed.gain,v*.72);}
-    if(key==="glitch"){ramp(this.repeatInput.gain,v>0?0:1);ramp(this.repeatFeedback.gain,v>0?.995:0);ramp(this.repeatWet.gain,v*.8);}
+    if(key==="glitch"){
+      // Hold the most recent fragment immediately, then fade only the audible level.
+      if(v>0&&previous===0){
+        this.repeatInput.gain.cancelScheduledValues(t);this.repeatInput.gain.setValueAtTime(0,t);
+        this.repeatFeedback.gain.cancelScheduledValues(t);this.repeatFeedback.gain.setValueAtTime(.995,t);
+      }
+      ramp(this.repeatWet.gain,v*.8);
+      // Keep the fragment alive through its entire fade-out.
+      if(v===0){
+        this.repeatFeedback.gain.cancelScheduledValues(t);this.repeatFeedback.gain.setValueAtTime(.995,t);this.repeatFeedback.gain.setValueAtTime(0,t+duration);
+        this.repeatInput.gain.cancelScheduledValues(t);this.repeatInput.gain.setValueAtTime(0,t);this.repeatInput.gain.setValueAtTime(1,t+duration);
+      }
+    }
   }
   midi(data:number[],t=this.ctx.currentTime){
     if(this.disposed||!validMidi(data))return; const [status,n,vel]=data,kind=status&240,ch=status&15,key=ch+":"+n;
@@ -53,7 +86,7 @@ export class PianoBus {
     this.voices.set(key,{gain,osc,start:t,held:true});
   }
   private release(key:string,t:number){const v=this.voices.get(key);if(!v)return;const at=Math.max(t,v.start+.009);const p=v.gain.gain;if(typeof p.cancelAndHoldAtTime==="function")p.cancelAndHoldAtTime(at);else p.cancelScheduledValues(at);p.setTargetAtTime(0,at,.07);for(const o of v.osc){try{o.stop(Math.min(v.start+10,at+.6));}catch{/* already ended */}}this.voices.delete(key);}
-  event(e:Event,t:number){if("midi"in e)this.midi(e.midi,t);else this.fx(e.fx,e.value,t);}
+  event(e:Event,t:number){if("midi"in e)this.midi(e.midi,t);else this.fx(e.fx,e.value,t,e.fade);}
   stop(){if(this.disposed)return;this.disposed=true;for(const o of this.active){try{o.stop(this.ctx.currentTime);}catch{/* already ended */}}this.active.clear();this.voices.clear();this.pedal.clear();for(const node of this.nodes)node.disconnect();}
 }
 export function orderedEvents(track:Track):Event[]{
