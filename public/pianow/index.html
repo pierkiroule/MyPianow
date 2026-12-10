@@ -1,115 +1,265 @@
 <!doctype html>
 <html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#181c17">
-  <title>PiaNow •° — Un piano sensible au monde</title>
-  <link rel="stylesheet" href="./scene.css">
-  <script type="module" src="./scene.js"></script>
-</head>
-<body>
-  <main>
-    <header>
-      <span class="brand">PiaNow •°</span>
-      <button id="open-settings" class="quiet" type="button" aria-haspopup="dialog">Réglages</button>
-    </header>
-    <section class="hero" aria-labelledby="name">
-      <div class="organism" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-      <div class="nameplate">
-        <h1 id="name">Lichen</h1>
-        <p id="subtitle">Branches · Patient</p>
-      </div>
-    </section>
-    <section class="playing" aria-label="Jouer">
-      <p id="status" role="status" aria-live="polite">Joue quelques notes, puis laisse un silence.</p>
-      <div id="keys" class="keys" aria-label="Clavier de démonstration"></div>
-      <button id="keep" class="primary" type="button" disabled>Garder le passage</button>
-    </section>
-    <details id="score" hidden>
-      <summary>Composition <span id="count"></span></summary>
-      <div class="score-actions">
-        <button id="listen" type="button">Écouter</button>
-        <button id="export" type="button">Exporter le WAV</button>
-      </div>
-      <div id="export-done" hidden>
-        <p>Ton WAV est prêt.</p>
-        <button id="feed" type="button" disabled>Donner ce morceau à Lichen</button>
-      </div>
-      <p id="score-notice" class="note" role="status"></p>
-      <ol id="clips"></ol>
-    </details>
-
-    <dialog id="settings" aria-labelledby="settings-title">
-      <div class="dialog-header">
-        <h2 id="settings-title">Réglages</h2>
-        <form method="dialog"><button class="quiet" type="submit" autofocus>Fermer</button></form>
-      </div>
-      <details class="settings-section">
-        <summary>Peau sensible</summary>
-        <div class="settings">
-          <label>Peau<select id="skin"></select></label>
-          <div id="skin-inputs">
-            <label id="video-control" hidden>Donner une vidéo muette<input id="video" type="file" accept="video/*"></label>
-            <button type="button" id="mic" hidden>Écouter le micro</button>
-            <p id="demo-source" class="note">Cette peau entend un souffle simulé.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#181c17" />
+    <title>PiaNow •° — Un piano sensible au monde</title>
+    <link rel="stylesheet" href="./scene.css" />
+    <script type="module" src="./scene.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="brand">PiaNow •°</span>
+        <button
+          id="open-config"
+          hidden
+          class="quiet"
+          type="button"
+          aria-haspopup="dialog"
+        >
+          Config
+        </button>
+      </header>
+      <section id="birth" class="birth" aria-labelledby="birth-title" hidden>
+        <p class="step-number" id="step-number"></p>
+        <h1 id="birth-title" tabindex="-1"></h1>
+        <p id="birth-hint" class="birth-hint"></p>
+        <div id="birth-choices" class="birth-choices"></div>
+        <form id="birth-form" hidden>
+          <label for="birth-name">Son nom</label>
+          <input
+            id="birth-name"
+            maxlength="24"
+            autocomplete="off"
+            placeholder="Lichen"
+          />
+        </form>
+        <div class="birth-actions">
+          <button id="birth-back" class="quiet" type="button" hidden>
+            Retour
+          </button>
+          <button id="birth-next" class="primary" type="button">
+            Continuer
+          </button>
+        </div>
+      </section>
+      <div id="stage" hidden>
+        <section class="hero" aria-labelledby="name">
+          <div class="organism" aria-hidden="true">
+            <i></i><i></i><i></i><i></i>
           </div>
-          <button type="button" id="newSkin" class="quiet" aria-expanded="false" aria-controls="skinBuilder">Créer une peau</button>
-          <fieldset id="skinBuilder" hidden>
-            <legend>Nouvelle peau</legend>
-            <label>Nom<input id="skinName" maxlength="28" placeholder="Peau dansante"></label>
-            <label>Ce qu’elle sent<select id="source">
-              <option value="demo">Souffle simulé</option>
-              <option value="video">Mouvement dans une vidéo</option>
-              <option value="mic">Impulsions d’un micro</option>
-            </select></label>
-            <label>Sa réponse<select id="mapping">
-              <option value="top">Reprend la note haute</option>
-              <option value="low">Reprend la note basse</option>
-              <option value="echo">Reprend la note à l’octave haute</option>
-              <option value="halo">Ouvre un halo d’écho</option>
-            </select></label>
-            <button type="button" id="saveSkin">Créer cette peau</button>
-          </fieldset>
+          <div class="nameplate">
+            <h1 id="name" tabindex="-1">Lichen</h1>
+            <div class="piano-facets">
+              <button
+                id="open-soul"
+                class="quiet"
+                type="button"
+                aria-haspopup="dialog"
+              >
+                Âme <strong id="stage-soul">Patiente</strong>
+              </button>
+              <button
+                id="open-skin"
+                class="quiet"
+                type="button"
+                aria-haspopup="dialog"
+              >
+                Peau <strong id="stage-skin">Branches</strong>
+              </button>
+            </div>
+            <button
+              id="source-needed"
+              class="quiet"
+              type="button"
+              hidden
+            ></button>
+          </div>
+        </section>
+        <section id="score" aria-labelledby="score-title">
+          <div class="mix-head">
+            <h2 id="score-title">Multipiste</h2>
+            <span id="count" hidden></span>
+          </div>
+          <div class="mix-actions" id="mix-actions" hidden>
+            <button id="listen" type="button">Écouter</button>
+            <button id="export" type="button">Exporter le WAV</button>
+          </div>
+          <p id="score-empty" class="note">
+            Tes passages gardés apparaîtront ici.
+          </p>
+          <p id="all-muted" class="note" hidden>
+            Toutes les pistes sont coupées.
+          </p>
+          <button id="undo-remove" class="quiet" type="button" hidden>
+            Annuler le retrait
+          </button>
+          <ol
+            id="clips"
+            class="timeline"
+            aria-label="Pistes de la composition"
+          ></ol>
+          <div id="export-done" hidden>
+            <p>Ton WAV est prêt.</p>
+            <button id="feed" type="button" disabled>
+              Donner ce morceau à Lichen
+            </button>
+          </div>
+        </section>
+        <section class="playing" aria-label="Jouer">
+          <p id="status" role="status" aria-live="polite">
+            Joue quelques notes, puis laisse un silence.
+          </p>
+          <div
+            id="keys"
+            class="keys"
+            aria-label="Clavier de démonstration"
+          ></div>
+          <button id="keep" class="primary" type="button" disabled>
+            Garder le passage
+          </button>
+        </section>
+        <div class="stage-footer">
+          <button
+            id="open-settings"
+            class="quiet"
+            type="button"
+            aria-haspopup="dialog"
+          >
+            Options du piano
+          </button>
         </div>
-      </details>
-      <details class="settings-section">
-        <summary>Piano et lignée</summary>
-        <div class="settings">
-          <label>Ton piano<select id="lineage"></select></label>
-          <label>Son nom<input id="rename" maxlength="24" value="Lichen"></label>
-          <label>Son tempérament<select id="temper">
-            <option value="patient">Patient</option>
-            <option value="curieux">Curieux</option>
-            <option value="discret">Discret</option>
-          </select></label>
-          <button type="button" id="child">Faire naître un descendant</button>
-          <p id="memory" class="note"></p>
+      </div>
+
+      <dialog id="settings" aria-labelledby="settings-title">
+        <div class="dialog-header">
+          <h2 id="settings-title">Mon piano</h2>
+          <form method="dialog">
+            <button class="quiet" type="submit" autofocus>Fermer</button>
+          </form>
         </div>
-      </details>
-      <details class="settings-section">
-        <summary>Brancher le Yamaha</summary>
+        <details class="settings-section" id="skin-section">
+          <summary>Peau sensible</summary>
+          <div class="settings">
+            <label>Peau<select id="skin"></select></label>
+            <div id="skin-inputs">
+              <label id="video-control" hidden
+                >Donner une vidéo muette<input
+                  id="video"
+                  type="file"
+                  accept="video/*"
+              /></label>
+              <button type="button" id="mic" hidden>Écouter le micro</button>
+              <p id="demo-source" class="note">
+                Cette peau entend un souffle simulé.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="newSkin"
+              class="quiet"
+              aria-expanded="false"
+              aria-controls="skinBuilder"
+            >
+              Créer une peau
+            </button>
+            <fieldset id="skinBuilder" hidden>
+              <legend>Nouvelle peau</legend>
+              <label
+                >Nom<input
+                  id="skinName"
+                  maxlength="28"
+                  placeholder="Peau dansante"
+              /></label>
+              <label
+                >Ce qu’elle sent<select id="source">
+                  <option value="demo">Souffle simulé</option>
+                  <option value="video">Mouvement dans une vidéo</option>
+                  <option value="mic">Impulsions d’un micro</option>
+                </select></label
+              >
+              <label
+                >Sa réponse<select id="mapping">
+                  <option value="top">Reprend la note haute</option>
+                  <option value="low">Reprend la note basse</option>
+                  <option value="echo">Reprend la note à l’octave haute</option>
+                  <option value="halo">Ouvre un halo d’écho</option>
+                </select></label
+              >
+              <button type="button" id="saveSkin">Créer cette peau</button>
+            </fieldset>
+          </div>
+        </details>
+        <details class="settings-section" id="soul-section">
+          <summary>Âme et identité</summary>
+          <div class="settings">
+            <label>Ton piano<select id="lineage"></select></label>
+            <label
+              >Son nom<input id="rename" maxlength="24" value="Lichen"
+            /></label>
+            <label
+              >Son âme<select id="temper">
+                <option value="patient">Patiente</option>
+                <option value="curieux">Curieuse</option>
+                <option value="discret">Discrète</option>
+              </select></label
+            >
+            <button type="button" id="child">Faire naître un descendant</button>
+            <p id="memory" class="note"></p>
+          </div>
+        </details>
+        <p id="settings-status" class="note" role="status" hidden></p>
+      </dialog>
+      <dialog id="config" aria-labelledby="config-title">
+        <div class="dialog-header">
+          <h2 id="config-title">Brancher le Yamaha</h2>
+          <form method="dialog">
+            <button class="quiet" type="submit" autofocus>Fermer</button>
+          </form>
+        </div>
         <div class="settings">
           <button type="button" id="midi">Autoriser le MIDI</button>
           <div id="midi-ports" hidden>
-            <label>Entrée MIDI<select id="midiIn"><option value="">Aucune</option></select></label>
-            <label>Sortie MIDI<select id="midiOut"><option value="">Aucune</option></select></label>
+            <label
+              >Entrée MIDI<select id="midiIn">
+                <option value="">Aucune</option>
+              </select></label
+            >
+            <label
+              >Sortie MIDI<select id="midiOut">
+                <option value="">Aucune</option>
+              </select></label
+            >
           </div>
-          <button type="button" id="audioInputs">Détecter les entrées audio</button>
+          <button type="button" id="audioInputs">
+            Détecter les entrées audio
+          </button>
           <div id="audio-ports" hidden>
-            <label>Capture du Yamaha<select id="audioIn"><option value="">Choisir l’entrée USB</option></select></label>
-            <button type="button" id="monitor">Activer le halo USB en direct</button>
+            <label
+              >Capture du Yamaha<select id="audioIn">
+                <option value="">Choisir l’entrée USB</option>
+              </select></label
+            >
+            <button type="button" id="monitor">
+              Activer le halo USB en direct
+            </button>
           </div>
-          <label>Avec quoi exporter<select id="renderMode">
-            <option value="demo">Piano de démo</option>
-            <option value="yamaha">Moteur Yamaha par USB</option>
-          </select></label>
-          <p class="note">Sur ton Yamaha : Local Control activé. Pour enregistrer par USB : Audio Loopback désactivé.</p>
+          <label
+            >Avec quoi exporter<select id="renderMode">
+              <option value="demo">Piano de démo</option>
+              <option value="yamaha">Moteur Yamaha par USB</option>
+            </select></label
+          >
+          <p class="note">
+            Sur ton Yamaha : Local Control activé. Pour enregistrer par USB :
+            Audio Loopback désactivé.
+          </p>
           <a href="../">Ouvrir le studio USB</a>
         </div>
-      </details>
-      <p id="settings-status" class="note" role="status" hidden></p>
-    </dialog>
-  </main>
-</body>
+        <p id="config-status" class="note" role="status" hidden></p>
+      </dialog>
+    </main>
+  </body>
 </html>

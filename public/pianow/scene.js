@@ -11,6 +11,7 @@ const defaults = {
   skins: [
     { id: "branches", name: "Branches", source: "demo", mapping: "top" },
     { id: "danse", name: "Danse", source: "video", mapping: "low" },
+    { id: "souffle", name: "Souffle", source: "mic", mapping: "halo" },
   ],
   clips: [],
   meals: [],
@@ -39,13 +40,31 @@ if (!family?.pianos?.length) {
   };
 }
 project = family.pianos.find((p) => p.id === family.active) || family.pianos[0];
+for (const p of family.pianos) {
+  for (const builtin of defaults.skins) {
+    if (!p.skins.some((s) => s.id === builtin.id)) p.skins.push({ ...builtin });
+  }
+}
+const isBorn = () =>
+  Boolean(
+    project.born ||
+    project.clips.length ||
+    project.name !== defaults.name ||
+    family.pianos.length > 1 ||
+    project.skins.length > defaults.skins.length,
+  );
+let birthStep = 0;
+const draft = { soul: project.temperament, skin: project.selected };
 const status = (s) => {
   if ($("status").textContent !== s) $("status").textContent = s;
   if ($("settings").open) {
     $("settings-status").hidden = false;
     $("settings-status").textContent = s;
   }
-  if ($("score").open) $("score-notice").textContent = s;
+  if ($("config").open) {
+    $("config-status").hidden = false;
+    $("config-status").textContent = s;
+  }
 };
 const skin = () =>
   project.skins.find((s) => s.id === project.selected) || project.skins[0];
@@ -61,9 +80,9 @@ function save() {
   }
 }
 const temperNames = {
-  patient: "Patient",
-  curieux: "Curieux",
-  discret: "Discret",
+  patient: "Patiente",
+  curieux: "Curieuse",
+  discret: "Discrète",
 };
 const mappings = {
   top: "Reprend la note haute",
@@ -85,12 +104,88 @@ function profile() {
     trait: project.trait,
   };
 }
+const soulChoices = [
+  ["patient", "Patiente", "Attend un vrai élan avant de te répondre."],
+  ["curieux", "Curieuse", "Réagit aux petits mouvements du milieu."],
+  [
+    "discret",
+    "Discrète",
+    "Laisse passer les petits gestes. Répond aux plus francs.",
+  ],
+];
+const skinTips = {
+  demo: "Réagit à un souffle simulé. Rien à brancher.",
+  video: "Réagit au mouvement d’une vidéo muette.",
+  mic: "Réagit aux impulsions d’un micro, sans l’enregistrer.",
+};
+function renderBirth(focus = false) {
+  const nameStep = birthStep === 2;
+  $("step-number").textContent = "Naissance · " + (birthStep + 1) + " / 3";
+  $("birth-title").textContent = [
+    "Choisis son âme",
+    "Choisis sa peau",
+    "Donne-lui un nom",
+  ][birthStep];
+  $("birth-hint").textContent = [
+    "À quel point ton piano se laisse-t-il surprendre ?",
+    "Qu’est-ce qui pourra le faire réagir ?",
+    "Tu pourras changer ces choix après.",
+  ][birthStep];
+  $("birth-form").hidden = !nameStep;
+  $("birth-choices").hidden = nameStep;
+  $("birth-back").hidden = birthStep === 0;
+  $("birth-next").textContent = nameStep
+    ? "Faire naître mon piano"
+    : "Continuer";
+  const list =
+    birthStep === 0
+      ? soulChoices
+      : project.skins.map((x) => [x.id, x.name, skinTips[x.source]]);
+  const key = birthStep === 0 ? "soul" : "skin";
+  $("birth-choices").replaceChildren(
+    ...(nameStep
+      ? []
+      : list.map(([id, label, hint]) => {
+          const button = document.createElement("button"),
+            name = document.createElement("strong"),
+            copy = document.createElement("small");
+          button.type = "button";
+          button.className = "birth-choice";
+          name.textContent = label;
+          copy.textContent = hint;
+          button.setAttribute("aria-pressed", String(draft[key] === id));
+          button.append(name, copy);
+          button.onclick = () => {
+            draft[key] = id;
+            for (const entry of $("birth-choices").children)
+              entry.setAttribute("aria-pressed", String(entry === button));
+          };
+          return button;
+        })),
+  );
+  if (focus) $("birth-title").focus();
+}
+function updateSourceButton() {
+  const name = skin().source;
+  $("source-needed").hidden = !(
+    (name === "video" && (!videoEl || videoEl.paused)) ||
+    (name === "mic" && !micStream)
+  );
+}
 function render() {
+  const born = isBorn();
+  $("birth").hidden = born;
+  $("stage").hidden = !born;
+  $("open-config").hidden = !born;
+  if (!born) renderBirth();
   $("name").textContent = project.name;
   $("rename").value = project.name;
   $("temper").value = project.temperament;
-  $("subtitle").textContent =
-    skin().name + " · " + temperNames[project.temperament];
+  $("stage-soul").textContent = temperNames[project.temperament];
+  $("stage-skin").textContent = skin().name;
+  updateSourceButton();
+  $("source-needed").textContent =
+    skin().source === "video" ? "Ajouter une vidéo muette" : "Activer le micro";
   $("lineage").replaceChildren(
     ...family.pianos.map((p) => new Option(p.name, p.id)),
   );
@@ -101,9 +196,13 @@ function render() {
     ...project.skins.map((x) => new Option(x.name, x.id)),
   );
   $("skin").value = skin().id;
-  $("score").hidden = !project.clips.length;
-  if (!project.clips.length) $("score").open = false;
-  $("count").textContent = project.clips.length + (project.clips.length === 1 ? " passage" : " passages");
+  const total = project.clips.length,
+    audible = project.clips.some((c) => !c.muted);
+  $("count").hidden = !total;
+  $("count").textContent = total + (total === 1 ? " piste" : " pistes");
+  $("score-empty").hidden = Boolean(total);
+  $("mix-actions").hidden = !total;
+  $("all-muted").hidden = !total || audible;
   $("video-control").hidden = skin().source !== "video";
   $("demo-source").hidden = skin().source !== "demo";
   $("mic").hidden = skin().source !== "mic";
@@ -113,104 +212,158 @@ function render() {
   $("export-done").hidden = $("feed").disabled;
   $("memory").textContent = project.meals.length
     ? project.meals.length +
-      " morceau(x) transmis. " +
+      (project.meals.length === 1
+        ? " morceau transmis. "
+        : " morceaux transmis. ") +
       (project.trait > 0
         ? "Les réponses aiguës sont devenues plus familières."
         : project.trait < 0
           ? "Les réponses graves sont devenues plus familières."
           : "Pas de préférence de registre nette.")
-    : "Aucun morceau transmis. Le tempérament est encore celui de naissance.";
-  $("listen").disabled = !project.clips.length || working;
+    : "Aucun morceau transmis. L’âme n’a pas encore évolué.";
+  $("listen").disabled = !audible || working;
   $("listen").textContent = transport ? "Arrêter" : "Écouter";
-  $("export").disabled = !project.clips.length || working;
+  $("export").disabled = !audible || working;
   updateKeep();
-  const openRows = new Set([...$("clips").querySelectorAll("details[open]")].map((row) => row.dataset.id));
+  const openRows = new Set(
+    [...$("clips").querySelectorAll("details[open]")].map(
+      (row) => row.dataset.id,
+    ),
+  );
+  const scale = Math.max(0.5, timelineEnd());
+  const scroll = $("clips").scrollTop;
   $("clips").replaceChildren(
     ...project.clips.map((clip, i) => {
       const li = document.createElement("li"),
-        row = document.createElement("details"),
-        name = document.createElement("summary"),
-        tools = document.createElement("div");
-      row.dataset.id = clip.id;
-      row.name = "passages";
-      row.open = openRows.has(clip.id);
-      tools.className = "clip-tools";
-      name.textContent =
-        "Passage " +
-        (i + 1) +
-        " · " +
-        clip.at.toFixed(1) +
+        head = document.createElement("header"),
+        title = document.createElement("strong"),
+        time = document.createElement("span"),
+        bar = document.createElement("div"),
+        ink = document.createElement("i");
+      li.className = clip.muted ? "track track-muted" : "track";
+      li.dataset.id = clip.id;
+      title.className = "track-title";
+      title.textContent = "Piste " + (i + 1);
+      time.className = "track-start";
+      time.textContent =
+        clip.at.toLocaleString("fr-FR", { maximumFractionDigits: 1 }) +
         " s · " +
         clip.profile.skin.name;
-      row.append(name, tools);
-      li.append(row);
-      for (const [label, title, fn] of [
-        [
-          "Plus tôt",
-          "Avancer d’une seconde",
-          () => (clip.at = Math.max(0, clip.at - 1)),
-        ],
-        [
-          "Plus tard",
-          "Reculer d’une seconde",
-          () => (clip.at = Math.min(300, clip.at + 1)),
-        ],
-        [
-          "Superposer",
-          "Superposer au passage précédent",
-          () => {
-            if (i > 0) clip.at = project.clips[i - 1].at;
-          },
-        ],
-        [
-          "Changer la réponse",
-          "Réinterpréter avec le caractère et l’assignation de la peau active",
-          () => {
-            const p = profile();
-            clip.profile = {
-              ...p,
-              skin: { ...p.skin, source: clip.profile.skin.source },
-            };
-            clip.impulses = reconstruct(clip);
-            clip.answers = rebuild(clip);
-          },
-        ],
-        [
-          "Dupliquer",
-          "Dupliquer le passage",
-          () => {
-            if (project.clips.length < 32)
-              project.clips.splice(i + 1, 0, {
-                ...structuredClone(clip),
-                id: uuid(),
-                at: Math.min(300, clip.at + clip.duration),
-              });
-          },
-        ],
-        ["Retirer", "Retirer le passage", () => project.clips.splice(i, 1)],
-      ]) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = label;
-        b.title = title;
-        b.setAttribute("aria-label", title + " " + (i + 1));
-        b.disabled = working || Boolean(transport) || (label === "Superposer" && i === 0);
-        b.addEventListener("click", () => {
-          fn();
+      head.append(title, time);
+      bar.className = "track-bar";
+      bar.setAttribute("aria-hidden", "true");
+      bar.style.gridColumn = "1/-1";
+      ink.style.left = (100 * clip.at) / scale + "%";
+      ink.style.width = Math.max(2, (100 * clip.duration) / scale) + "%";
+      bar.append(ink);
+      function control(label, heading, change, disabled = false) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.setAttribute("aria-label", heading + " " + (i + 1));
+        button.disabled = working || Boolean(transport) || disabled;
+        button.onclick = () => {
+          change();
           save();
           render();
-        });
-        tools.append(b);
+          const next = [...$("clips").children].find(
+            (x) => x.dataset.id === clip.id,
+          );
+          (
+            next?.querySelector("button") ||
+            (!$("undo-remove").hidden ? $("undo-remove") : $("keep"))
+          ).focus({ preventScroll: true });
+        };
+        return button;
       }
+      const mute = control(
+        clip.muted ? "Réactiver" : "Couper",
+        clip.muted ? "Réactiver la piste" : "Couper la piste",
+        () => {
+          clip.muted = !clip.muted;
+        },
+      );
+      mute.className = "track-mute";
+      mute.setAttribute("aria-pressed", String(Boolean(clip.muted)));
+      const more = document.createElement("details"),
+        summary = document.createElement("summary"),
+        tools = document.createElement("div");
+      more.className = "track-more";
+      more.dataset.id = clip.id;
+      more.name = "pistes";
+      more.open = openRows.has(clip.id);
+      summary.textContent = "Options de la piste";
+      tools.className = "track-tools";
+      const before = project.clips[i - 1];
+      tools.append(
+        control(
+          "Au début",
+          "Placer au début la piste",
+          () => {
+            clip.at = 0;
+          },
+          !clip.at,
+        ),
+        control(
+          "Après la précédente",
+          "Placer après la précédente la piste",
+          () => {
+            clip.at = Math.min(300, before.at + before.duration);
+          },
+          !before,
+        ),
+        control(
+          "−1 s",
+          "Avancer d’une seconde la piste",
+          () => {
+            clip.at = Math.max(0, clip.at - 1);
+          },
+          !clip.at,
+        ),
+        control("+1 s", "Reculer d’une seconde la piste", () => {
+          clip.at = Math.min(300, clip.at + 1);
+        }),
+        control(
+          "Dupliquer",
+          "Dupliquer la piste",
+          () =>
+            project.clips.splice(i + 1, 0, {
+              ...structuredClone(clip),
+              id: uuid(),
+              at: Math.min(300, clip.at + clip.duration),
+            }),
+          total >= 32,
+        ),
+        control("Changer la réponse", "Changer la réponse de la piste", () => {
+          const p = profile();
+          clip.profile = {
+            ...p,
+            skin: { ...p.skin, source: clip.profile.skin.source },
+          };
+          clip.impulses = reconstruct(clip);
+          clip.answers = rebuild(clip);
+        }),
+        control("Retirer", "Retirer la piste", () => {
+          const removed = project.clips.splice(i, 1)[0];
+          lastRemoved = { piano: project.id, index: i, clip: removed };
+          status("Piste retirée. Tu peux annuler.");
+        }),
+      );
+      more.append(summary, tools);
+      li.append(head, mute, bar, more);
       return li;
     }),
   );
+  $("clips").scrollTop = scroll;
+  $("undo-remove").hidden = lastRemoved?.piano !== project.id;
 }
+
 let ac,
   output,
   midiAccess,
   transport = null,
   lastExport = project.meal,
+  lastRemoved = null,
   working = false;
 const activeVoices = new Map(),
   rendered = new Set();
@@ -307,6 +460,7 @@ let notes = [],
   lastTouch = -99,
   origin = clock(),
   captureStart = null,
+  capturePlacement = null,
   capturedProfile = null,
   lastSignal = "demo",
   videoEl = null,
@@ -317,6 +471,9 @@ const nowRel = () => clock() - origin;
 function ensureCapture() {
   if (captureStart === null) {
     captureStart = nowRel();
+    capturePlacement = transport
+      ? Math.max(0, clock() - transport.start)
+      : null;
     capturedProfile = profile();
   }
 }
@@ -394,7 +551,9 @@ addEventListener("keydown", (e) => {
     i < 0 ||
     e.repeat ||
     working ||
+    !isBorn() ||
     $("settings").open ||
+    $("config").open ||
     e.altKey ||
     e.ctrlKey ||
     e.metaKey ||
@@ -455,7 +614,7 @@ $("midi").onclick = async () => {
     $("midi-ports").hidden = false;
     midiAccess.onstatechange = syncMidi;
     syncMidi();
-    status("MIDI autorisé. Choisis l’entrée et la sortie Yamaha sous la peau.");
+    status("MIDI autorisé. Choisis l’entrée et la sortie Yamaha.");
   } catch (e) {
     status(e.message || "Autorisation MIDI refusée.");
   }
@@ -665,10 +824,12 @@ $("video").onchange = async (e) => {
   }
   try {
     await videoEl.play();
+    updateSourceButton();
     status(
       "La vidéo est muette. " + project.name + " répond à ses mouvements.",
     );
   } catch {
+    updateSourceButton();
     status("Cette vidéo n’est pas lisible. Essaie une vidéo MP4.");
   }
 };
@@ -700,9 +861,13 @@ function resetCapture() {
   if (held.size) {
     for (const e of held.values()) e.t = nowRel();
     captureStart = nowRel();
+    capturePlacement = transport
+      ? Math.max(0, clock() - transport.start)
+      : null;
     capturedProfile = profile();
   } else {
     captureStart = null;
+    capturePlacement = null;
     harmony.clear();
     lastResponse = -99;
   }
@@ -731,9 +896,13 @@ $("keep").onclick = () => {
     status("Le geste est trop court. Essaie une phrase.");
     return;
   }
-  const offset = transport
-    ? clamp(clock() - transport.start - (end - start), 0, 300)
-    : Math.min(300, timelineEnd());
+  const offset = clamp(
+    capturePlacement === null
+      ? 0
+      : capturePlacement + Math.max(0, start - captureStart),
+    0,
+    300,
+  );
   const shift = (list) =>
     list
       .filter((n) => n.t >= start)
@@ -755,15 +924,26 @@ $("keep").onclick = () => {
   };
   project.clips.push(c);
   resetCapture();
-  if (save()) status("Le passage reste. Tu peux reprendre sans t’arrêter.");
+  if (save())
+    status(
+      project.clips.length === 1
+        ? "Piste gardée. Écoute-la ou joue une autre phrase."
+        : offset > 0
+          ? "Piste gardée au moment où tu as commencé à jouer."
+          : "Nouvelle piste superposée. Joue encore ou écoute le résultat.",
+    );
   render();
+  $("clips").scrollTop = $("clips").scrollHeight;
 };
 function arrangement() {
   const notes = [],
     cc = [],
     replies = [],
     fx = [];
+  let duration = 0.5;
   for (const c of project.clips) {
+    if (c.muted) continue;
+    duration = Math.max(duration, c.at + c.duration);
     for (const n of c.notes)
       notes.push({ ...n, t: n.t + c.at, end: n.end + c.at });
     for (const n of c.answers)
@@ -779,7 +959,7 @@ function arrangement() {
     cc,
     fx: fx.sort((a, b) => a.t - b.t),
     duration: Math.max(
-      timelineEnd(),
+      duration,
       ...notes.map((n) => n.end),
       ...replies.map((n) => n.end),
       0.5,
@@ -991,6 +1171,7 @@ function stopMic() {
   micStream?.getTracks().forEach((t) => t.stop());
   micStream = null;
   $("mic").textContent = "Écouter le micro";
+  updateSourceButton();
 }
 $("mic").onclick = async () => {
   if (micStream) {
@@ -1022,6 +1203,7 @@ $("mic").onclick = async () => {
       input("mic", clamp(Math.sqrt(energy / samples.length) * 20, 0, 1));
     }, 80);
     $("mic").textContent = "Couper le micro";
+    render();
     status(
       "Le micro ne s’entend pas. Seules ses impulsions peuvent faire répondre le piano.",
     );
@@ -1206,12 +1388,14 @@ $("export").onclick = async () => {
       wav(buffer),
       filename() + (mode === "demo" ? "-demo" : "") + ".wav",
     );
-    const total = project.clips.flatMap((c) =>
-      c.impulses.map((q, i) => ({
-        n: c.answers[i]?.n,
-        mid: (q.refs[0] + q.refs.at(-1)) / 2,
-      })),
-    );
+    const total = project.clips
+      .filter((c) => !c.muted)
+      .flatMap((c) =>
+        c.impulses.map((q, i) => ({
+          n: c.answers[i]?.n,
+          mid: (q.refs[0] + q.refs.at(-1)) / 2,
+        })),
+      );
     lastExport = {
       key: fingerprint(score),
       high: total.filter((x) => x.n > x.mid).length,
@@ -1219,7 +1403,6 @@ $("export").onclick = async () => {
     };
     project.meal = lastExport;
     save();
-    $("score").open = true;
     status(
       "WAV prêt. Si ce morceau compte, tu peux le transmettre à " +
         project.name +
@@ -1373,13 +1556,52 @@ addEventListener("pagehide", () => {
   stopWet();
   if (videoURL) URL.revokeObjectURL(videoURL);
 });
-$("open-settings").onclick = () => {
+
+function openPiano(section) {
   $("settings-status").textContent = "";
   $("settings-status").hidden = true;
+  $("skin-section").open = section === "skin";
+  $("soul-section").open = section === "soul";
   $("settings").showModal();
+}
+$("open-settings").onclick = () => openPiano();
+$("open-soul").onclick = () => openPiano("soul");
+$("open-skin").onclick = () => openPiano("skin");
+$("source-needed").onclick = () => openPiano("skin");
+$("open-config").onclick = () => {
+  $("config-status").textContent = "";
+  $("config-status").hidden = true;
+  $("config").showModal();
 };
-$("settings").querySelectorAll(".settings-section").forEach((section) => {
-  section.name = "settings-section";
-});
-
+$("undo-remove").onclick = () => {
+  if (lastRemoved?.piano !== project.id || project.clips.length >= 32) return;
+  project.clips.splice(lastRemoved.index, 0, lastRemoved.clip);
+  lastRemoved = null;
+  save();
+  render();
+  status("Piste restaurée.");
+};
+function birthNext() {
+  if (birthStep < 2) {
+    birthStep++;
+    renderBirth(true);
+    return;
+  }
+  project.name = $("birth-name").value.trim().slice(0, 24) || "Lichen";
+  project.temperament = draft.soul;
+  project.selected = draft.skin;
+  project.born = true;
+  render();
+  if (save()) status("Joue quelques notes, puis laisse un silence.");
+  $("name").focus({ preventScroll: true });
+}
+$("birth-next").onclick = birthNext;
+$("birth-back").onclick = () => {
+  birthStep = Math.max(0, birthStep - 1);
+  renderBirth(true);
+};
+$("birth-form").onsubmit = (e) => {
+  e.preventDefault();
+  birthNext();
+};
 render();
