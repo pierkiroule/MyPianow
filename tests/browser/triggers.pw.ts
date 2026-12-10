@@ -8,7 +8,7 @@ function shortWav(){
 }
 test("Pianow records score and hardware trigger automations, exports and restores local score",async({page})=>{
  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));await installUsbFixture(page);
- await page.goto("/");
+ await page.goto("/?advanced=1");
  const gear=page.getByRole("button",{name:"Configuration USB audio et MIDI"});
  await gear.click();await page.getByRole("button",{name:"Connecter USB MIDI"}).click();
  await page.getByText("Scénarios et déclencheurs avancés (facultatif)",{exact:true}).click();
