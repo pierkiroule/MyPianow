@@ -109,6 +109,7 @@ export default function AudioLooperApp(){
  <header><div><h1>Pianow <i>•°</i></h1><p>{connected?(safe?"Piano connecté":"Connexion à confirmer"):"Looper piano · audio USB"}</p></div><button className="gear" aria-label="Configuration USB audio et MIDI" aria-expanded={settings} onClick={()=>settings?setSettings(false):openSettings()}>⚙</button></header>
  {settings?<section className="voice-settings mobile-config">
  <div className="section-head"><h2>Mon piano</h2><button onClick={()=>setSettings(false)}>Fermer</button></div>
+ {playing&&<button onClick={()=>stop(false)}>Arrêter la boucle pour modifier la connexion</button>}
  <div className="connection-indicator"><span className={connected?"connection-dot on":"connection-dot"}/><strong>{connected?"Audio USB connecté":"Piano non connecté"}</strong></div>
  <button className="usb-connect" disabled={playing||busy} onClick={()=>void connect()}>{busy?"Connexion…":connected?"Reconnecter le piano":"Connecter audio USB"}</button>
  {devices.length>1&&<select aria-label="Entrée audio USB" disabled={playing||busy} value={device} onChange={e=>{setDevice(e.target.value);if(connected)disconnect();}}>{devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}</select>}
@@ -124,7 +125,7 @@ export default function AudioLooperApp(){
  </section>:<>
  <section className="loop-panel">
  <div className="loop-ring" aria-label="Position de boucle"><svg viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="70" fill="none" stroke="#30443a" strokeWidth="7"/><circle cx="80" cy="80" r="70" fill="none" stroke={mode==="first"||mode==="overdub"?"#df8178":"#a9d9b5"} strokeWidth="7" strokeLinecap="round" strokeDasharray={439.82} strokeDashoffset={439.82*(1-Math.max(0,Math.min(1,progress)))} transform="rotate(-90 80 80)"/></svg><div><strong>{(mode==="first"?position:duration).toFixed(1)}<small> s</small></strong><small>{mode==="armed"?"Prochain tour":mode==="first"||mode==="overdub"?"REC":mode==="play"?"En boucle":"Boucle"}</small></div></div>
- <button className={"loop-main "+(mode==="first"||mode==="overdub"?"record":"")} disabled={!loaded||busy||mode==="overdub"||mode==="closing"} onClick={()=>needsSetup?openSettings():void main()}>{label}</button>
+ <button className={"loop-main "+(mode==="first"||mode==="overdub"?"record":"")} disabled={!loaded||busy||mode==="overdub"||mode==="closing"} onClick={()=>{if(needsSetup){if(mode==="play")stop(false);openSettings();}else void main();}}>{label}</button>
  <p className="loop-hint">{hint}</p>
  <div className="loop-controls"><button disabled={!playing} onClick={()=>stop()}>Stop</button><button disabled={!project||!!take.current||busy} onClick={undo}>Annuler couche</button><button disabled={playing||busy||!project} onClick={()=>void wav()}>WAV</button></div>
  </section>
