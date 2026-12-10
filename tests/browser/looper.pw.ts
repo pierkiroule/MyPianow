@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("record a loop, layer on the next cycle, mute, stop and restore",async({page})=>{
- await installUsbFixture(page);await page.goto("/");
+ await installUsbFixture(page);await page.goto("/?midi-loop=1");
  await page.getByRole("button",{name:"Configuration USB audio et MIDI"}).click();
  await page.getByRole("button",{name:"Connecter USB MIDI"}).click();
  await expect(page.getByText("Piano connecté.")).toBeVisible();
