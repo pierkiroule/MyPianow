@@ -10,7 +10,7 @@ test("isolated USB route, absent/present loopback, downloads and emergency stop"
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await installUsbFixture(page);
-  await page.goto("/");
+  await page.goto("/?legacy=1");
   await page
     .getByRole("button", { name: "Chercher les entrées audio USB" })
     .click();
