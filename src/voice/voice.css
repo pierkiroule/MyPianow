@@ -10,3 +10,5 @@
 .trigger-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.trigger-summary span{flex:1;overflow-wrap:anywhere}
 .voice-workshop .trigger-check{display:flex;align-items:center;gap:8px;min-height:36px}.trigger-check input{width:18px;height:18px;accent-color:#a9d9b5}
 .score-wave{border:1px solid #40524b;background:#101915;border-radius:10px;padding:8px;color:#8ebca0;cursor:crosshair;touch-action:pan-y}.score-wave svg{display:block;width:100%;height:auto}.voice-workshop input[type=file]{font-size:12px;max-width:100%;overflow:hidden}
+
+.voice-settings h3{margin:8px 0 0;font-size:14px;color:#b9d8c3}.fx-config{display:grid;gap:8px;border:1px solid #40524b;border-radius:12px;padding:12px}.fx-config strong{font-size:14px}.voice-studio details{border-top:1px solid #34443e;padding:10px 0}.voice-studio summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32px}.voice-studio details p{margin:6px 0}.voice-attention .voice-privacy,.voice-help{flex-basis:100%}.voice-attention .voice-privacy{font-size:11px}.voice-help{padding-bottom:0!important}.voice-attention>button{flex-shrink:0}
