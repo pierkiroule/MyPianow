@@ -13,14 +13,17 @@ Le moteur interne synthétise le piano à partir du MIDI. Il ne reproduit pas le
 - Projet JSON : sauvegarde exportable, pas encore de réimport. Sauvegarde automatique locale dans le navigateur.
 - WAV 24 bits : rendu stéréo hors ligne à 44,1 kHz avec quatre secondes de queue. Le même moteur traite les notes et automations en direct et hors ligne. Aucune parole n'est enregistrée.
 
-## Voix locale
-L'API SpeechRecognition n'est utilisée que si le navigateur confirme le mode local. Le modèle fr-FR peut nécessiter un téléchargement initial. Aucun repli vers un service de reconnaissance distant.
-Commandes : reverb, delay, glitch (bascule), reverb forte, delay doux, glitch maximum, stop delay, naturel.
-Le MIDI ouvre une fenêtre relative : dernière attaque sous le seuil de vélocité ou délai écoulé depuis celle-ci. Au démarrage de la parole, l'état de cette fenêtre est mémorisé pour valider le résultat. Il ne s'agit pas d'un filtre d'annulation acoustique. Les valeurs initiales 35 et 180 ms sont à calibrer sur le piano réel.
+## Voix locale personnalisée (Android et desktop)
+Le moteur intégré n'utilise plus SpeechRecognition ni de service distant. Il ne nécessite aucun téléchargement de modèle. Il extrait localement des caractéristiques spectrales et compare leur évolution temporelle aux exemples appris. Les caractéristiques (et non les enregistrements audio) sont conservées dans le navigateur.
+1. Dans les connexions, choisir le microphone du téléphone si plusieurs entrées sont disponibles.
+2. Activer la voix. Dans le calme, prononcer chaque commande demandée trois fois, en suivant les confirmations : reverb, delay, glitch, naturel. Ne pas jouer pendant l'apprentissage.
+3. Jouer et prononcer les mots dans les respirations musicales. Les trois effets basculent ; naturel les coupe. Les intensités restent ajustables manuellement.
+4. Si nécessaire, couper le micro, puis choisir « Réapprendre ma voix » dans les connexions.
+La fenêtre MIDI relative reste réglable. Le micro ne rejoint jamais la sortie audio et est coupé quand la page est masquée. Le système est expérimental : bruit musical, qualité du micro et latence doivent être évalués sur le matériel réel. Les filtres système ne garantissent pas la séparation de la voix et du piano.
 
 ## Points à valider sur matériel
-- Support fr-FR hors ligne sur Android et reconnaissance pendant la résonance du piano.
+- Fiabilité des quatre mots appris sur Android, pendant la résonance du piano, et mesure de la latence réelle.
 - Latence USB MIDI, sortie audio vers les enceintes du Clavinova, qualité de la synthèse.
 - Réglages de seuil, commandes courtes, détections accidentelles, export et superpositions longues.
-- La reconnaissance vocale emploie le microphone système par défaut. La sélection de ce micro et la séparation acoustique ne sont pas implémentées.
+- Le microphone peut être sélectionné quand Android le permet. L'annulation spécifique du piano n'est pas implémentée.
 - L'ancien studio est disponible avec ?legacy=1. Cette branche ne remplace pas la branche précédente.
