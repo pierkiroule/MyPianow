@@ -39,7 +39,7 @@ export default function TriggerWorkshop(p:Props){
  <button disabled={p.disabled} onClick={p.removeScore}>Retirer la bande-son</button></>}
  <p>Les marqueurs pilotent les effets pendant la prise. Le résultat est enregistré en automations, puis relu sans redéclencher le scénario.</p></div>}
  <div className="lab-row"><select aria-label="Type de déclencheur" disabled={p.disabled} value={kind} onChange={e=>setKind(e.target.value as Condition["kind"])}>{choices.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select><button disabled={p.disabled||p.rules.length>=100} onClick={add}>+ Déclencheur</button></div>
- <div className="lab-list">{rows.map(x=><button key={x.id} className={r?.id===x.id?"active":""} disabled={p.disabled} onClick={()=>{p.cancelLearn();setLearning(false);setSelected(x.id);}}}>{x.name} {x.enabled?"":"(off)"}{x.condition.kind==="marker"?" · "+x.condition.at.toFixed(1)+" s":""}</button>)}</div>
+ <div className="lab-list">{rows.map(x=><button key={x.id} className={r?.id===x.id?"active":""} disabled={p.disabled} onClick={()=>{p.cancelLearn();setLearning(false);setSelected(x.id);}}>{x.name} {x.enabled?"":"(off)"}{x.condition.kind==="marker"?" · "+x.condition.at.toFixed(1)+" s":""}</button>)}</div>
  {r&&<div className="lab-editor">
  <label>Nom<input key={r.id} defaultValue={r.name} disabled={p.disabled} maxLength={40} onBlur={e=>change({name:e.target.value.trim()||labels[r.condition.kind]})}/></label>
  <label className="trigger-check"><input type="checkbox" checked={r.enabled} disabled={p.disabled} onChange={e=>change({enabled:e.target.checked})}/> Actif</label>
