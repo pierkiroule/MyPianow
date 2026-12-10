@@ -11,7 +11,7 @@ export function interpret(s:string,levels:Levels,config?:Record<FX,{level:number
  if(Object.prototype.hasOwnProperty.call(tr,t))return [{fx:tr[t],value:null}];
  if(/^(naturel|piano naturel|sans effets|coupe (tous )?les effets|stop effets)$/.test(t))return [{fx:"all",value:0}];
  // Fixed, conservative grammar: never infer a command from unrelated conversation.
- const m=t.match(/^(?:(plus|moins)(?: d e?| de la| du| de)? |(coupe|sans|stop|enleve|active|mets|ajoute)(?: la| le| l| du| de la| de)? )?(reverb|reverbe|reverberation|espace|delay|delai|echo|glitch|repetition|beat)(?: (plus|moins|fort|forte|doux|douce|max|maximum|off|on|\d{1,3})(?: pour cent)?)?$/);
+ const m=t.match(/^(?:(plus|moins)(?: d| de la| du| de)? |(coupe|sans|stop|enleve|active|mets|ajoute)(?: la| le| l| du| de la| de)? )?(reverb|reverbe|reverberation|espace|delay|delai|echo|glitch|repetition|beat)(?: (plus|moins|fort|forte|doux|douce|max|maximum|off|on|\d{1,3})(?: pour cent)?)?$/);
  // Common French contractions are normalized to spaces (d'espace -> d espace).
  if(!m)return [];
  const fx=fxWords[m[3]], op=m[1]||m[2]||m[4]||"", suffix=m[4];
