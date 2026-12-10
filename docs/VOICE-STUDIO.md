@@ -13,10 +13,10 @@ Le moteur interne synthétise le piano à partir du MIDI. Il ne reproduit pas le
 - Projet JSON : sauvegarde des pistes MIDI, automations, règles et métadonnées de la bande-son, pas encore de réimport ni de fichier audio incorporé. Sauvegarde automatique locale dans le navigateur.
 - WAV 24 bits : rendu stéréo hors ligne à 44,1 kHz avec quatre secondes de queue. Le même moteur traite les notes et automations en direct et hors ligne. Aucun son du microphone de commande n'est enregistré. La bande-son importée peut être incluse ou exclue.
 
-## Module 1 — Commande vocale
-Dans la roue dentée, l'atelier vocal permet de définir jusqu'à 12 mots ou sons. Chaque mot possède jusqu'à huit actions : Reverb, Delay, Glitch, remise à zéro, enregistrement, lecture, arrêt, nouvelle piste ou superposition. Les effets sont appliqués ensemble puis les actions de transport dans leur ordre.
-Pour chaque mot : trois captures sans piano, puis cinq en jouant. Suivre le signal visuel et prononcer une seule fois par capture. Enregistrer aussi cinq exemples de piano seul pour aider le rejet. Les commandes sont désactivées tant que l'atelier est ouvert. Fermer les paramètres pour jouer.
-Aucun modèle externe ni service de transcription. Le moteur compare des caractéristiques spectrales locales par alignement temporel (DTW). Les exemples sont conservés sans PCM dans le navigateur. Les anciens exemples v1 ne sont pas repris : réentraînement nécessaire. La segmentation reste expérimentale et s'appuie sur les respirations MIDI et acoustiques ; le jeu continu fort peut empêcher une détection.
+## Commande vocale immédiate
+Cliquer sur « Activer la voix », autoriser le microphone et parler en français. Aucune préassignation ni séance d’apprentissage. Commandes : Enregistre, Stop, Superpose, Nouvelle piste, Lis, Reverb, Delay, Glitch, Plus d’espace, Moins d’écho, Coupe le delay, Piano naturel. Le moteur de commandes utilise une grammaire fixe, non un LLM.
+La reconnaissance standard du navigateur peut envoyer le signal du microphone à son service et nécessiter Internet. Le microphone ne rejoint jamais le moteur musical ou le WAV. Les pistes, automations et rendus restent locaux. La compatibilité et la latence dépendent du navigateur.
+Dans la roue dentée, MIDI, sortie audio USB et réglages FX (intensité par défaut, fade in, fade out). Les durées de transition sont conservées dans les événements FX pour la relecture et le rendu. Le bouton Stop reste un arrêt immédiat du transport. Les outils de scénarios sont facultatifs, repliés par défaut.
 
 ## Modules 2 à 4 — Score, MIDI, Sense
 Dans la roue dentée, ouvrir Déclencheurs intelligents, choisir le module, créer une règle, puis ajouter les actions souhaitées. Les réglages sont conservés localement. Armer les déclencheurs avant de fermer les paramètres ; ils sont désarmés au prochain chargement pour éviter les déclenchements surprises.
@@ -27,8 +27,8 @@ Dans la roue dentée, ouvrir Déclencheurs intelligents, choisir le module, cré
 - Le studio demande le maintien de l'écran allumé si le navigateur le permet. L'interruption de la page arrête le transport et le micro. La latence réelle des marqueurs dépend du réveil du planificateur (25 ms nominalement), celle des silences du rafraîchissement MIDI (80 ms nominalement).
 
 ## Points à valider sur matériel
-- Fiabilité des quatre mots appris sur Android, pendant la résonance du piano, et mesure de la latence réelle.
+- Fiabilité de la reconnaissance standard du navigateur sur Android, pendant la résonance du piano, et mesure de la latence réelle.
 - Latence USB MIDI, sortie audio vers les enceintes du Clavinova, qualité de la synthèse.
 - Réglages de seuil, commandes courtes, détections accidentelles, export et superpositions longues.
-- Le microphone peut être sélectionné quand Android le permet. L'annulation spécifique du piano n'est pas implémentée.
+- Le microphone est choisi par le navigateur. L'annulation spécifique du piano n'est pas implémentée.
 - L'ancien studio est disponible avec ?legacy=1. Cette branche ne remplace pas la branche précédente.
