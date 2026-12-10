@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("USB PCM looper captures and restores audio without MIDI",async({page})=>{
- await installUsbFixture(page);await page.goto("/");
+ await installUsbFixture(page);await page.goto("/?audio-loop=1");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await page.getByRole("button",{name:"Détecter le piano USB"}).click();
  await page.getByRole("button",{name:"Connecter audio USB"}).click();
