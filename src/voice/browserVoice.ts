@@ -5,7 +5,7 @@ export const phrases=["Enregistre","Stop","Superpose","Nouvelle piste","Lis","Re
 type Levels=Record<FX,number>;
 const norm=(s:string)=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[’']/g," ").replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
 const fxWords:Record<string,FX>={reverb:"reverb",reverbe:"reverb",reverberation:"reverb",espace:"reverb",delay:"delay",delai:"delay",echo:"delay",glitch:"glitch",repetition:"glitch",beat:"glitch"};
-export function interpret(s:string,levels:Levels):Mapping[]{
+export function interpret(s:string,levels:Levels,config?:Record<FX,{level:number}>):Mapping[]{
  const t=norm(s).replace(/^pianow\s+/,"").replace(/^piano\s+(?=enregistre|stop|superpose|lis|reverb|delay|glitch)/,"");
  const tr:Record<string,Transport>={"enregistre":"record","enregistrer":"record","commence a enregistrer":"record","lance l enregistrement":"record","capture":"record","stop":"stop","arrete":"stop","arrete l enregistrement":"stop","garde ca":"stop","termine":"stop","lis":"play","lecture":"play","rejoue":"play","rejoue ma composition":"play","ecoute":"play","nouvelle piste":"addTrack","ajoute une piste":"addTrack","superpose":"overdub","superposer":"overdub","nouvelle prise":"overdub"};
  if(Object.prototype.hasOwnProperty.call(tr,t))return [{fx:tr[t],value:null}];
@@ -15,7 +15,7 @@ export function interpret(s:string,levels:Levels):Mapping[]{
  // Common French contractions are normalized to spaces (d'espace -> d espace).
  if(!m)return [];
  const fx=fxWords[m[3]], op=m[1]||m[2]||m[4]||"", suffix=m[4];
- let value=.65;
+ let value=config?.[fx].level??.65;
  if(/^(coupe|sans|stop|enleve|off)$/.test(op)||suffix==="off")value=0;
  else if(op==="plus")value=Math.min(1,levels[fx]+.2);
  else if(op==="moins")value=Math.max(0,levels[fx]-.2);
@@ -34,18 +34,18 @@ export function speechConstructor():Constructor|undefined{
 }
 type Options={onText:(text:string)=>void;onState:(active:boolean)=>void;onError:(message:string)=>void;canListen:()=>boolean};
 export class BrowserVoice{
- private recognition:Recognition;private wanted=false;private timer?:number;private accepted=false;private lastEnd=0;private failures=0;
+ private recognition:Recognition;private wanted=false;private timer?:number;private accepted:boolean|undefined;private lastEnd=0;private failures=0;
  constructor(private options:Options){
   const C=speechConstructor();if(!C)throw Error("Reconnaissance vocale indisponible. Essaie Chrome sur Android.");
   const r=this.recognition=new C();
   r.lang="fr-FR";r.continuous=true;r.interimResults=false;r.maxAlternatives=1;
-  r.onstart=()=>{if(!this.wanted){r.abort();return;}this.lastEnd=performance.now();this.accepted=false;this.options.onState(true);};
+  r.onstart=()=>{if(!this.wanted){r.abort();return;}this.lastEnd=performance.now();this.accepted=undefined;this.options.onState(true);};
   r.onspeechstart=()=>{this.accepted=this.wanted&&this.options.canListen();};
   r.onresult=e=>{
    if(!this.wanted)return;
    for(let i=e.resultIndex;i<e.results.length;i++){const result=e.results[i];if(!result.isFinal)continue;
     // Some mobile implementations omit speechstart. Gate the fallback at result time.
-    if(this.accepted||this.options.canListen()){this.options.onText(result[0].transcript);this.failures=0;}
+    if(this.accepted??this.options.canListen()){this.options.onText(result[0].transcript);this.failures=0;}
     this.accepted=false;
    }
   };
