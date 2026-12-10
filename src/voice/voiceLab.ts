@@ -3,15 +3,15 @@ import type {Feature} from "./localKeywords";
 import type {FX} from "./engine";
 
 export type Mapping={fx:FX|"all";value:number|null};
-export type VoiceEntry={id:string;word:string;mapping:Mapping;quiet:Feature[][];playing:Feature[][]};
+export type VoiceEntry={id:string;word:string;mapping:Mapping[];quiet:Feature[][];playing:Feature[][]};
 export type VoiceProfile={entries:VoiceEntry[];background:Feature[][]};
 export type Stage="quiet"|"playing"|"background";
 export const counts={quiet:3,playing:5,background:5};
 const KEY="mypianow-voice-lab-v2",BANDS=[180,260,370,520,730,1000,1400,1900,2600,3500,4700,6200];
 const FX_KEYS=["reverb","delay","glitch","all"];
-export function newEntry(word:string,mapping:Mapping):VoiceEntry{return {id:crypto.randomUUID(),word:word.trim().slice(0,40),mapping,quiet:[],playing:[]};}
+export function newEntry(word:string,mapping:Mapping[]):VoiceEntry{return {id:crypto.randomUUID(),word:word.trim().slice(0,40),mapping,quiet:[],playing:[]};}
 export function defaultProfile():VoiceProfile{return {entries:[
- newEntry("Reverb",{fx:"reverb",value:null}),newEntry("Delay",{fx:"delay",value:null}),newEntry("Glitch",{fx:"glitch",value:null}),newEntry("Naturel",{fx:"all",value:0})
+ newEntry("Reverb",[{fx:"reverb",value:null}]),newEntry("Delay",[{fx:"delay",value:null}]),newEntry("Glitch",[{fx:"glitch",value:null}]),newEntry("Naturel",[{fx:"all",value:0}])
 ],background:[]};}
 const validSample=(s:unknown):s is Feature[]=>Array.isArray(s)&&s.length>=9&&s.length<=85&&s.every(f=>Array.isArray(f)&&f.length===11&&f.every(x=>typeof x==="number"&&Number.isFinite(x)&&Math.abs(x)<=10));
 export function readProfile():VoiceProfile{
@@ -19,11 +19,26 @@ export function readProfile():VoiceProfile{
   const p=JSON.parse(localStorage.getItem(KEY)||"null");
   if(!p||!Array.isArray(p.entries)||!Array.isArray(p.background))return defaultProfile();
   const ids=new Set<string>();
-  const entries:VoiceEntry[]=p.entries.slice(0,12).filter((e:VoiceEntry)=>e&&typeof e.id==="string"&&typeof e.word==="string"&&e.word.trim()&&e.mapping&&FX_KEYS.includes(e.mapping.fx)&&(e.mapping.value===null||typeof e.mapping.value==="number"&&Number.isFinite(e.mapping.value)&&e.mapping.value>=0&&e.mapping.value<=1)&&(e.mapping.fx!=="all"||e.mapping.value===0)&&Array.isArray(e.quiet)&&Array.isArray(e.playing)&&!ids.has(e.id)&&!!ids.add(e.id)).map((e:VoiceEntry)=>({...e,word:e.word.slice(0,40),quiet:e.quiet.filter(validSample).slice(0,3),playing:e.playing.filter(validSample).slice(0,5)}));
+  const validMapping=(m:Mapping)=>m&&FX_KEYS.includes(m.fx)&&(m.value===null||typeof m.value==="number"&&Number.isFinite(m.value)&&m.value>=0&&m.value<=1)&&(m.fx!=="all"||m.value===0);
+  const entries:VoiceEntry[]=[];
+  for(const e of p.entries.slice(0,12)){
+   if(!e||typeof e.id!=="string"||ids.has(e.id)||typeof e.word!=="string"||!e.word.trim()||!Array.isArray(e.quiet)||!Array.isArray(e.playing))continue;
+   const mapping=(Array.isArray(e.mapping)?e.mapping:[e.mapping]).filter(validMapping).slice(0,8);
+   if(!mapping.length)continue;
+   ids.add(e.id);entries.push({...e,word:e.word.slice(0,40),mapping,quiet:e.quiet.filter(validSample).slice(0,3),playing:e.playing.filter(validSample).slice(0,5)});
+  }
   return {entries,background:p.background.filter(validSample).slice(0,5)};
  }catch{return defaultProfile();}
 }
 export function saveProfile(p:VoiceProfile){localStorage.setItem(KEY,JSON.stringify(p));}
+export function resolveMapping(mapping:Mapping[],initial:Record<FX,number>):Record<FX,number>{
+ const next={...initial};
+ for(const m of mapping){
+  if(m.fx==="all"){next.reverb=next.delay=next.glitch=0;continue;}
+  next[m.fx]=m.value===null?(next[m.fx]>.01?0:.65):m.value;
+ }
+ return next;
+}
 export function trained(e:VoiceEntry){return e.quiet.length>=3&&e.playing.length>=5;}
 export function addExample(p:VoiceProfile,id:string,stage:Stage,frames:Feature[]):VoiceProfile{
  if(!validSample(frames))return p;
