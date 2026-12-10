@@ -2,7 +2,10 @@ import {distance} from "./localKeywords";
 import type {Feature} from "./localKeywords";
 import type {FX} from "./engine";
 
-export type Mapping={fx:FX|"all";value:number|null};
+export type Transport="record"|"stop"|"play"|"addTrack"|"overdub";
+export const TRANSPORT:Transport[]=["record","stop","play","addTrack","overdub"];
+export type Mapping={fx:FX|"all"|Transport;value:number|null};
+export function isTransport(fx:Mapping["fx"]):fx is Transport{return TRANSPORT.includes(fx as Transport);}
 export type VoiceEntry={id:string;word:string;mapping:Mapping[];quiet:Feature[][];playing:Feature[][]};
 export type VoiceProfile={entries:VoiceEntry[];background:Feature[][]};
 export type Stage="quiet"|"playing"|"background";
@@ -19,7 +22,7 @@ export function readProfile():VoiceProfile{
   const p=JSON.parse(localStorage.getItem(KEY)||"null");
   if(!p||!Array.isArray(p.entries)||!Array.isArray(p.background))return defaultProfile();
   const ids=new Set<string>();
-  const validMapping=(m:Mapping)=>m&&FX_KEYS.includes(m.fx)&&(m.value===null||typeof m.value==="number"&&Number.isFinite(m.value)&&m.value>=0&&m.value<=1)&&(m.fx!=="all"||m.value===0);
+  const validMapping=(m:Mapping)=>m&&(isTransport(m.fx)?m.value===null:FX_KEYS.includes(m.fx)&&(m.value===null||typeof m.value==="number"&&Number.isFinite(m.value)&&m.value>=0&&m.value<=1)&&(m.fx!=="all"||m.value===0));
   const entries:VoiceEntry[]=[];
   for(const e of p.entries.slice(0,12)){
    if(!e||typeof e.id!=="string"||ids.has(e.id)||typeof e.word!=="string"||!e.word.trim()||!Array.isArray(e.quiet)||!Array.isArray(e.playing))continue;
@@ -34,6 +37,7 @@ export function saveProfile(p:VoiceProfile){localStorage.setItem(KEY,JSON.string
 export function resolveMapping(mapping:Mapping[],initial:Record<FX,number>):Record<FX,number>{
  const next={...initial};
  for(const m of mapping){
+  if(isTransport(m.fx))continue;
   if(m.fx==="all"){next.reverb=next.delay=next.glitch=0;continue;}
   next[m.fx]=m.value===null?(next[m.fx]>.01?0:.65):m.value;
  }
