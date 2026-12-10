@@ -1,12 +1,12 @@
 import { it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import App from "./App";
-it("renders the initial studio without opening device APIs or requiring a database", () => {
-  const html = renderToStaticMarkup(<App />);
-  expect(html).toContain("My");
-  expect(html).toContain("Enregistrer mon piano");
-  expect(html).toContain("Avant la prise");
-  expect(html).toContain("Après la prise");
-  expect(html).toContain("Mes créations");
-  expect(html).toContain("Aucune affiliation");
+import StudioApp from "./app/StudioApp";
+it("renders the voice studio without opening audio, MIDI or microphone", () => {
+  const html=renderToStaticMarkup(<App/>);
+  for(const label of ["MyPianow","Commande vocale","Reverb","Delay","Glitch","Piste 1","Enregistrer","WAV"])expect(html).toContain(label);
+});
+it("preserves the legacy studio", () => {
+  const html=renderToStaticMarkup(<StudioApp/>);
+  for(const label of ["Enregistrer mon piano","Avant la prise","Après la prise","Mes créations","Aucune affiliation"])expect(html).toContain(label);
 });
