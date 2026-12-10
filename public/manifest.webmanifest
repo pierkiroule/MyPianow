@@ -1,14 +1,14 @@
 {
   "id": "./",
-  "name": "MyPianow •° — Desktop Studio",
-  "short_name": "MyPianow",
-  "description": "Studio piano local : jouer, composer, enregistrer et masteriser sur PC.",
+  "name": "Pianow •° — Studio mains libres",
+  "short_name": "Pianow",
+  "description": "Studio piano local à commande vocale personnalisable.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f7faf6",
-  "theme_color": "#f7faf6",
+  "background_color": "#111917",
+  "theme_color": "#111917",
   "icons": [
     {
       "src": "icon-192.png",
