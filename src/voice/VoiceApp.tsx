@@ -103,15 +103,33 @@ export default function VoiceApp(){
  }
  async function capture(id:string,stage:Stage){
   if(capturePending.current||state.current.mode!=="idle")return;
-  capturePending.current=true;setTraining(stage==="quiet"?"Prépare-toi dans le silence…":stage==="playing"?"Commence à jouer…":"Joue sans parler…");
+  capturePending.current=true;
+  const target=()=>profileRef.current.entries.find(e=>e.id===id);
+  const number=()=>stage==="background"?profileRef.current.background.length:target()?.[stage].length??0;
+  const total=stage==="quiet"?3:5;
+  const label=()=>stage==="background"?"piano seul":'« '+(target()?.word||"")+' »';
+  const prepare=()=>setTraining((stage==="quiet"?"Prépare-toi dans le silence…":stage==="playing"?"Commence à jouer…":"Joue sans parler…")+" "+label()+" · "+(number()+1)+"/"+total);
+  prepare();
   const instance=await openVoice();
   if(!instance||keyword.current!==instance||!capturePending.current){capturePending.current=false;setTraining("");return;}
-  const ok=instance.train(stage,()=>setTraining(stage==="background"?"Continue à jouer sans parler.":"MAINTENANT — prononce le mot."),(frames)=>{
-   capturePending.current=false;setTraining("");
-   if(frames){changeProfile(addExample(profileRef.current,id,stage,frames));setStatus("Exemple ajouté. Tu peux capturer le suivant.");}
-   else setStatus("Exemple insuffisant ou trop bruité. Réessaie.");
-  });
-  if(!ok){capturePending.current=false;setTraining("");setStatus("Micro non prêt. Réessaie.");}
+  const epoch=voiceEpoch.current;
+  const finish=(message:string)=>{capturePending.current=false;setTraining("");setStatus(message);};
+  function next(){
+   if(epoch!==voiceEpoch.current||keyword.current!==instance||!capturePending.current)return;
+   if(stage!=="background"&&!target()){finish("Commande introuvable.");return;}
+   if(number()>=total){finish("Série terminée : "+total+"/"+total+" exemples.");return;}
+   prepare();
+   const ok=instance!.train(stage,()=>setTraining((stage==="background"?"Continue à jouer sans parler.":"MAINTENANT — prononce "+label())+" · "+(number()+1)+"/"+total),(frames)=>{
+    if(epoch!==voiceEpoch.current||!capturePending.current)return;
+    if(!frames){finish("Exemple insuffisant ou trop bruité. Relance la série : les exemples validés sont conservés.");return;}
+    changeProfile(addExample(profileRef.current,id,stage,frames));
+    if(number()>=total){finish("Série terminée : "+total+"/"+total+" exemples.");return;}
+    setTraining("Exemple validé · "+number()+"/"+total+" — prépare le suivant.");
+    window.setTimeout(next,950);
+   });
+   if(!ok)finish("Micro non prêt. Réessaie.");
+  }
+  next();
  }
  function playOthers(ctx:AudioContext,skip?:string){for(const t of state.current.tracks){if(t.id===skip||t.muted||!t.events.length)continue;const bus=new PianoBus(ctx,output.current!,state.current.bpm,t.volume);playbacks.current.push(bus);schedulers.current.push(new Lookahead(bus,t,start.current));}const tick=()=>{for(const scheduler of schedulers.current)scheduler.tick(ctx.currentTime);};tick();clearInterval(schedulerTimer.current);schedulerTimer.current=window.setInterval(tick,25);}
  function stop(){state.current.mode="idle";clearInterval(schedulerTimer.current);schedulers.current=[];clearTimeout(timer.current);const ctx=audio.current;if(rec.current&&ctx){const r=rec.current,d=Math.max(0,ctx.currentTime-r.start);const events=[...r.events];for(let ch=0;ch<16;ch++){events.push({t:d,midi:[176+ch,64,0]},{t:d,midi:[176+ch,123,0]});}const next=state.current.tracks.map(t=>t.id===r.id?{...t,events,duration:d}:t);state.current.tracks=next;rec.current=null;setTracks(next);try{localStorage.setItem(store,JSON.stringify({tracks:next,bpm:state.current.bpm}));}catch{setStatus("Prise conservée en mémoire : exporte le projet.");}}playbacks.current.forEach(b=>b.stop());playbacks.current=[];live.current?.stop();live.current=null;fxRef.current={...initialFx};setFx(fxRef.current);setMode("idle");setElapsed(0);if(ctx&&output.current&&ctx.state==="running"&&document.visibilityState!=="hidden")live.current=new PianoBus(ctx,output.current,state.current.bpm,.8);}
