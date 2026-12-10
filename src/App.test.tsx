@@ -4,7 +4,9 @@ import App from "./App";
 import StudioApp from "./app/StudioApp";
 it("renders the voice studio without opening audio, MIDI or microphone", () => {
   const html=renderToStaticMarkup(<App/>);
-  for(const label of ["Pianow","Commande vocale","Reverb","Delay","Glitch","Piste 1","Enregistrer","WAV"])expect(html).toContain(label);
+  for(const label of ["Pianow","Multipiste piano","Reverb","Delay","Glitch","Piste 1","Enregistrer","WAV"])expect(html).toContain(label);
+  expect(html).not.toContain("Déclencheurs intelligents");
+  expect(html).not.toContain("Activer la voix");
 });
 it("preserves the legacy studio", () => {
   const html=renderToStaticMarkup(<StudioApp/>);
