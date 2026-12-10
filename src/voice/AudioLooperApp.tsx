@@ -16,9 +16,9 @@ export default function AudioLooperApp(){
  const [devices,setDevices]=useState<MediaDeviceInfo[]>([]),[device,setDevice]=useState(""),[connected,setConnected]=useState(false),[outputs,setOutputs]=useState<MediaDeviceInfo[]>([]),[sink,setSink]=useState(""),[safe,setSafe]=useState(false),[monitor,setMonitor]=useState(false),[config,setConfig]=useState(loadConfig),[fx,setFx]=useState(zero),[inputNames,setInputNames]=useState<string[]>([]),[needsPermission,setNeedsPermission]=useState(false),[level,setLevel]=useState(0);
  const p=useRef<AudioProject|null>(null),m=useRef<Mode>("idle"),f=useRef(fx),c=useRef(config),confirmed=useRef(false),active=useRef(true),operation=useRef(false),saveQueue=useRef(Promise.resolve());
  const ctx=useRef<AudioContext|null>(null),stream=useRef<MediaStream|null>(null),release=useRef<(()=>void)|null>(null),source=useRef<MediaStreamAudioSourceNode|null>(null),bus=useRef<PianoBus|null>(null),worklet=useRef<AudioWorkletNode|null>(null),monitorGain=useRef<GainNode|null>(null),mix=useRef<GainNode|null>(null),analyser=useRef<AnalyserNode|null>(null),meterData=useRef(new Float32Array(1024));
- const origin=useRef(0),voices=useRef(new Map<string,{node:AudioBufferSourceNode;gain:GainNode}>()),take=useRef<{id:string;start:number;end:number;parts:Float32Array[][];first:boolean;play:boolean}|null>(null);
+ const origin=useRef(0),voices=useRef(new Map<string,{node:AudioBufferSourceNode;gain:GainNode}>()),take=useRef<{id:string;start:number;end:number;parts:Float32Array[][];first:boolean;play:boolean;armed:boolean;created:number}|null>(null);
  function change(v:Mode){m.current=v;setMode(v);}
- function save(next:AudioProject|null){p.current=next;setProject(next);saveQueue.current=saveQueue.current.then(()=>persistAudio(next)).catch(()=>{if(active.current)setStatus("Stockage indisponible : exporte le WAV avant de fermer.");});}
+ function save(next:AudioProject|null){p.current=next;setProject(next);saveQueue.current=saveQueue.current.then(()=>persistAudio(next)).then(()=>{if(active.current&&p.current===next)setStatus("Boucle sauvegardée localement.");}).catch(()=>{if(active.current)setStatus("Stockage indisponible : exporte le WAV avant de fermer.");});}
  useEffect(()=>{active.current=true;void restoreAudio().then(v=>{if(active.current){p.current=v;setProject(v);}}).catch(e=>{if(active.current)setStatus(String(e));}).finally(()=>{if(active.current)setLoaded(true);});return()=>{active.current=false;};},[]);
  function updateDevices(result:Awaited<ReturnType<typeof listLoopDevices>>){
   setDevices(result.usb);setOutputs(result.outputs);setInputNames(result.inputs.map(d=>d.label||"Entrée non identifiée"));setNeedsPermission(result.inputs.some(d=>!d.label)||!result.usb.length);
@@ -30,28 +30,30 @@ export default function AudioLooperApp(){
   catch(e){setStatus(audioError(e));}finally{operation.current=false;setBusy(false);}
  }
  function stopVoices(){for(const v of voices.current.values()){try{v.node.stop();}catch{}v.node.disconnect();v.gain.disconnect();}voices.current.clear();}
- function disconnect(){stop(false);analyser.current?.disconnect();analyser.current=null;setLevel(0);stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;source.current?.disconnect();source.current=null;worklet.current?.disconnect();worklet.current=null;bus.current?.stop();bus.current=null;monitorGain.current?.disconnect();monitorGain.current=null;release.current?.();release.current=null;setConnected(false);setMonitor(false);}
- async function ready(){if(!ctx.current){const a=new AudioContext({latencyHint:"interactive"});ctx.current=a;mix.current=a.createGain();mix.current.gain.value=.8;mix.current.connect(a.destination);}if(ctx.current.state!=="running")await ctx.current.resume();return ctx.current;}
+ function disconnect(){stop(false);confirmed.current=false;setSafe(false);analyser.current?.disconnect();analyser.current=null;setLevel(0);stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;source.current?.disconnect();source.current=null;worklet.current?.disconnect();worklet.current=null;bus.current?.stop();bus.current=null;monitorGain.current?.disconnect();monitorGain.current=null;release.current?.();release.current=null;setConnected(false);setMonitor(false);}
+ async function ready(){if(!ctx.current||ctx.current.state==="closed"){const a=new AudioContext({latencyHint:"interactive"});ctx.current=a;mix.current=a.createGain();mix.current.gain.value=.8;mix.current.connect(a.destination);}if(ctx.current.state!=="running")await ctx.current.resume();if(ctx.current.state!=="running")throw Error("Audio suspendu. Réessaie avec la page visible.");return ctx.current;}
  async function connect(){if(operation.current||m.current!=="idle")return;operation.current=true;setBusy(true);try{
   const a=await ready();const result=await listLoopDevices();const d=updateDevices(result);if(!d){setStatus("Autorise l’accès audio pour identifier le piano.");return;}
   disconnect();release.current=await captureLock();
   const usb=await openLoopUsb(d);stream.current=usb.stream;if(!active.current)throw Error("Page fermée.");
-  await a.audioWorklet.addModule(import.meta.env.BASE_URL+"loop-capture.worklet.js");
+  if(!a.audioWorklet)throw Error("AudioWorklet indisponible : ouvre Pianow dans Chrome.");await a.audioWorklet.addModule(import.meta.env.BASE_URL+"loop-capture.worklet.js");
   const w=new AudioWorkletNode(a,"pianow-loop-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:2,channelCountMode:"explicit"});worklet.current=w;w.connect(a.destination);
   const mg=a.createGain();mg.gain.value=0;monitorGain.current=mg;mg.connect(a.destination);
   // Same FX rack as before, but fed exclusively with real USB PCM. No MIDI synth.
   const b=new PianoBus(a,w,100,1,mg);bus.current=b;
   source.current=a.createMediaStreamSource(usb.stream);source.current.connect(b.input);const meter=a.createAnalyser();meter.fftSize=1024;source.current.connect(meter);analyser.current=meter;
   for(const k of keys)b.fx(k,f.current[k],a.currentTime,c.current[k].in);
-  w.port.onmessage=e=>{if(worklet.current!==w||!active.current)return;const t=take.current;if(!t||t.id!==e.data.id)return;if(e.data.channels)t.parts.push(e.data.channels);if(e.data.done)finish(t,e.data.frames);};
-  usb.track.addEventListener("ended",()=>{if(stream.current===usb.stream){disconnect();setStatus("Piano USB déconnecté.");}});
+  w.port.onmessage=e=>{if(worklet.current!==w||!active.current)return;const t=take.current;if(!t||t.id!==e.data.id)return;if(e.data.error){abortTake(e.data.error);return;}if(e.data.armed)t.armed=true;if(e.data.channels)t.parts.push(e.data.channels);if(e.data.done)finish(t,e.data.frames);};
+  usb.track.addEventListener("ended",()=>{if(stream.current===usb.stream){disconnect();setStatus("Piano USB déconnecté. Couches conservées.");}});
+  w.onprocessorerror=()=>{if(worklet.current===w){disconnect();setStatus("Moteur de capture interrompu. Reconnecte le piano.");}};
   setOutputs((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audiooutput"));setConnected(true);setNeedsPermission(false);setStatus("Audio USB connecté. Son original, sans synthèse.");
  }catch(e){disconnect();setStatus(audioError(e));}finally{operation.current=false;setBusy(false);}}
  async function route(id:string){try{const a=await ready() as AudioContext&{setSinkId?:(id:string)=>Promise<void>};if(!a.setSinkId)throw Error("Choisis la sortie USB dans les réglages Android.");await a.setSinkId(id);setSink(id);}catch(e){setStatus(String(e));}}
  function adjustMix(){const a=ctx.current;if(!a||!mix.current)return;const n=p.current?.layers.filter(x=>!x.muted).length||1;mix.current.gain.setTargetAtTime(.8/n,a.currentTime,.015);}
  function addVoice(id:string,at:number){const a=ctx.current,q=p.current,l=q?.layers.find(x=>x.id===id);if(!a||!q||!l||voices.current.has(id))return;const node=a.createBufferSource(),gain=a.createGain();node.buffer=audioBuffer(a,q,l);node.loop=true;gain.gain.value=l.muted?0:1;node.connect(gain).connect(mix.current!);node.start(at);voices.current.set(id,{node,gain});adjustMix();}
  function startPlayback(){const a=ctx.current,q=p.current;if(!a||!q)return;stopVoices();origin.current=a.currentTime+.06;for(const l of q.layers)addVoice(l.id,origin.current);change("play");}
- function begin(first:boolean,start:number,end:number){const a=ctx.current,w=worklet.current;if(!a||!w)return;const id=crypto.randomUUID();take.current={id,start,end,parts:[],first,play:true};w.port.postMessage({type:"start",id,start,end});change(first?"first":"armed");}
+ function begin(first:boolean,start:number,end:number){const a=ctx.current,w=worklet.current;if(!a||!w)return;const id=crypto.randomUUID();take.current={id,start,end,parts:[],first,play:true,armed:false,created:performance.now()};w.port.postMessage({type:"start",id,start,end});change(first?"first":"armed");}
+ function abortTake(reason:string){const t=take.current;if(t)worklet.current?.port.postMessage({type:"cancel",id:t.id});take.current=null;change(voices.current.size?"play":"idle");setPosition(0);setStatus(reason);}
  function finish(t:NonNullable<typeof take.current>,frames:number){
   if(take.current!==t)return;take.current=null;const a=ctx.current;if(!a)return;
   try{
@@ -62,7 +64,7 @@ export default function AudioLooperApp(){
    const layer={id:crypto.randomUUID(),channels,muted:false};
    if(t.first){save({rate:a.sampleRate,frames,layers:[layer]});if(t.play)startPlayback();else change("idle");}
    else{const q=p.current!;save({...q,layers:[...q.layers,layer]});const d=q.frames/q.rate,at=origin.current+Math.ceil((a.currentTime+.06-origin.current)/d)*d;addVoice(layer.id,at);change("play");}
-   setStatus("Couche audio sauvegardée.");
+   setStatus("Couche audio enregistrée.");
   }catch(e){change(p.current&&voices.current.size?"play":"idle");setStatus(String(e));}
  }
  async function main(){if(operation.current||busy||!loaded)return;operation.current=true;try{
@@ -71,20 +73,22 @@ export default function AudioLooperApp(){
   if(!worklet.current){setSettings(true);setStatus("Connecte l’entrée audio USB.");return;}
   if(!confirmed.current){setSettings(true);setStatus("Désactive Audio Loopback sur le Yamaha et coche la confirmation.");return;}
   if(m.current==="idle"&&q){startPlayback();return;}
-  if(m.current==="idle"){const start=Math.ceil((a.currentTime+.08)*a.sampleRate);begin(true,start,start+MAX_SECONDS*a.sampleRate);setStatus("Joue, puis ferme la boucle.");}
-  else if(m.current==="first"){const t=take.current;if(!t)return;const end=Math.min(t.end,Math.ceil((a.currentTime+.04)*a.sampleRate));if(end-t.start<a.sampleRate*.6)return;t.end=end;worklet.current.port.postMessage({type:"finish",id:t.id,end});change("closing");}
-  else if(m.current==="play"&&q){if(q.layers.length>=MAX_LAYERS){setStatus("Six couches maximum.");return;}if(q.rate!==a.sampleRate){setStatus("Fréquence audio différente : exporte la boucle avant une nouvelle capture.");return;}const d=q.frames/q.rate,at=origin.current+Math.ceil((a.currentTime+.1-origin.current)/d)*d;const start=Math.round(at*a.sampleRate);begin(false,start,start+q.frames);}
+  if(m.current==="idle"){const start=Math.ceil((a.currentTime+.16)*a.sampleRate);begin(true,start,start+MAX_SECONDS*a.sampleRate);setStatus("Joue, puis ferme la boucle.");}
+  else if(m.current==="first"){const t=take.current;if(!t)return;const end=Math.min(t.end,Math.ceil((a.currentTime+.12)*a.sampleRate));if(end-t.start<a.sampleRate*.6){setStatus("Joue au moins une seconde avant de fermer la boucle.");return;}t.end=end;worklet.current.port.postMessage({type:"finish",id:t.id,end});change("closing");}
+  else if(m.current==="play"&&q){if(q.layers.length>=MAX_LAYERS){setStatus("Six couches maximum.");return;}if(q.rate!==a.sampleRate){setStatus("Fréquence audio différente : exporte la boucle avant une nouvelle capture.");return;}const d=q.frames/q.rate,at=origin.current+Math.ceil((a.currentTime+.16-origin.current)/d)*d;const start=Math.round(at*a.sampleRate);begin(false,start,start+q.frames);}
   else if(m.current==="armed"){const t=take.current;if(t)worklet.current.port.postMessage({type:"cancel",id:t.id});take.current=null;change("play");}
  }catch(e){setStatus(String(e));}finally{operation.current=false;}}
  function stop(keepFirst=true){const t=take.current,a=ctx.current;stopVoices();setPosition(0);
-  if(t&&t.first&&keepFirst&&a&&worklet.current){const end=Math.min(t.end,Math.ceil((a.currentTime+.04)*a.sampleRate));if(end-t.start>=a.sampleRate*.6){t.play=false;t.end=end;worklet.current.port.postMessage({type:"finish",id:t.id,end});change("closing");return;}}
+  if(t&&t.first&&keepFirst&&a&&worklet.current){const end=Math.min(t.end,Math.ceil((a.currentTime+.12)*a.sampleRate));if(end-t.start>=a.sampleRate*.6){t.play=false;t.end=end;worklet.current.port.postMessage({type:"finish",id:t.id,end});change("closing");return;}}
   if(t)worklet.current?.port.postMessage({type:"cancel",id:t.id});take.current=null;change("idle");
  }
- useEffect(()=>{const timer=window.setInterval(()=>{const a=ctx.current;if(!a)return;const meter=analyser.current;if(meter){meter.getFloatTimeDomainData(meterData.current);let peak=0;for(const sample of meterData.current)peak=Math.max(peak,Math.abs(sample));setLevel(peak);}const t=take.current,q=p.current,now=a.currentTime;if(m.current==="first"&&t)setPosition(Math.max(0,now-t.start/a.sampleRate));else if(q&&(m.current==="play"||m.current==="armed"||m.current==="overdub")){if(m.current==="armed"&&t&&now*a.sampleRate>=t.start)change("overdub");setPosition(Math.max(0,now-origin.current)%(q.frames/q.rate));}},40);
+ useEffect(()=>{const timer=window.setInterval(()=>{const a=ctx.current;if(!a)return;const tr=stream.current?.getAudioTracks()[0];if(tr?.readyState==="ended"){disconnect();setStatus("Piano USB déconnecté. Reconnecte-le.");return;}if(a.state!=="running"){if(m.current!=="idle"){stop(false);setStatus("Audio suspendu : prise interrompue, couches conservées.");}return;}const pending=take.current;if(pending&&(!pending.armed&&performance.now()-pending.created>1200||a.currentTime>pending.end/a.sampleRate+1.5)){abortTake("Capture audio sans réponse. Réessaie ou reconnecte le piano.");return;}const meter=analyser.current;if(meter){meter.getFloatTimeDomainData(meterData.current);let peak=0;for(const sample of meterData.current)peak=Math.max(peak,Math.abs(sample));setLevel(peak);}const t=take.current,q=p.current,now=a.currentTime;if(m.current==="first"&&t)setPosition(Math.max(0,now-t.start/a.sampleRate));else if(q&&(m.current==="play"||m.current==="armed"||m.current==="overdub")){if(m.current==="armed"&&t&&now*a.sampleRate>=t.start)change("overdub");setPosition(Math.max(0,now-origin.current)%(q.frames/q.rate));}},40);
   const hidden=()=>{if(document.hidden){stop(false);if(monitorGain.current)monitorGain.current.gain.value=0;setMonitor(false);setStatus("Session interrompue. Couches terminées conservées.");}};
-  document.addEventListener("visibilitychange",hidden);
-  return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",hidden);stopVoices();stream.current?.getTracks().forEach(t=>t.stop());release.current?.();void ctx.current?.close();};
+  const pagehide=()=>{stop(false);stream.current?.getTracks().forEach(t=>t.stop());release.current?.();release.current=null;};
+  document.addEventListener("visibilitychange",hidden);window.addEventListener("pagehide",pagehide);
+  return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",pagehide);stopVoices();stream.current?.getTracks().forEach(t=>t.stop());release.current?.();void ctx.current?.close();};
  },[]);
+ useEffect(()=>{if(!connected&&mode==="idle"||!navigator.wakeLock)return;let valid=true,lock:WakeLockSentinel|undefined;let acquiring=false;const acquire=async()=>{if(!valid||acquiring||document.hidden||lock&&!lock.released)return;acquiring=true;try{const next=await navigator.wakeLock.request("screen");if(valid)lock=next;else await next.release();}catch{}finally{acquiring=false;}};void acquire();document.addEventListener("visibilitychange",acquire);return()=>{valid=false;document.removeEventListener("visibilitychange",acquire);void lock?.release().catch(()=>{});};},[connected,mode==="idle"]);
  function setMonitoring(v:boolean){if(v&&!confirmed.current)return;const a=ctx.current;if(a&&monitorGain.current){monitorGain.current.gain.setTargetAtTime(v?.65:0,a.currentTime,.02);setMonitor(v);}}
  function toggleFx(k:FX){if(!bus.current||!ctx.current){setStatus("Connecte l’audio USB pour activer les FX.");return;}const value=f.current[k]?0:c.current[k].level,fade=c.current[k][value>f.current[k]?"in":"out"];f.current={...f.current,[k]:value};setFx(f.current);bus.current.fx(k,value,ctx.current.currentTime,fade);}
  function setting(k:FX,field:"in"|"out"|"level",v:number){c.current={...c.current,[k]:{...c.current[k],[field]:v}};setConfig(c.current);try{localStorage.setItem("pianow-fx-v1",JSON.stringify(c.current));}catch{/* session only */}}
