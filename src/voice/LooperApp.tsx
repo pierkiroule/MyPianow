@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {PianoBus,master,schedule,validMidi,FX_FADES} from "./engine";
 import type {Event,FX} from "./engine";
-import {LoopPlayback,readLoop,emptyLoop,makeLayer,nextBoundary,phase,LOOP_STORE,MIN_LOOP,MAX_LOOP,MAX_LAYERS} from "./loop";
+import {LoopPlayback,readLoop,makeLayer,nextBoundary,phase,LOOP_STORE,MIN_LOOP,MAX_LOOP,MAX_LAYERS} from "./loop";
 import type {LoopProject} from "./loop";
 import {encodeWav,download} from "../lib/wav";
 import "./voice.css";
