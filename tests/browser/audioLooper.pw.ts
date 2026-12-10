@@ -13,7 +13,14 @@ test("USB PCM looper captures and restores audio without MIDI",async({page})=>{
  await page.waitForTimeout(1000);
  await page.getByRole("button",{name:"Fermer la boucle"}).click();
  await expect(page.getByText("Couche 1",{exact:true})).toBeVisible();
+ await expect(page.getByText("Boucle sauvegardée localement.",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Superposer",exact:true}).click();
+ await expect(page.getByText("Couche 2",{exact:true})).toBeVisible({timeout:10000});
+ await expect(page.getByText("Boucle sauvegardée localement.",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Stop",exact:true}).click();
  await expect(page.getByRole("button",{name:"Lire la boucle"})).toBeVisible();
- await page.reload();await expect(page.getByText("Couche 1",{exact:true})).toBeVisible();
+ await page.reload();await expect(page.getByText("Couche 1",{exact:true})).toBeVisible();await expect(page.getByText("Couche 2",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Lire la boucle",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Superposer",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Stop",exact:true}).click();
 });
