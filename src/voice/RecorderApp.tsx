@@ -12,11 +12,12 @@ type Session={meta:Recording;queue:Promise<void>;pending:number;started:boolean;
 const MAX_SECONDS=180;
 function clock(seconds:number){const s=Math.max(0,Math.floor(seconds));return Math.floor(s/60).toString().padStart(2,"0")+":"+(s%60).toString().padStart(2,"0");}
 function loadFx(){try{return cleanFx(JSON.parse(localStorage.getItem("pianow-recorder-fx-v1")||"{}"));}catch{return neutral();}}
+function db(value:number){return value>.001?(20*Math.log10(value)).toFixed(1)+" dBFS":"−∞ dBFS";}
 function title(t:Recording){return new Date(t.created).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});}
 export default function RecorderApp(){
- const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0);
+ const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0),[rawPeak,setRawPeak]=useState(0),[reduction,setReduction]=useState(0);
  const [devices,setDevices]=useState<MediaDeviceInfo[]>([]),[device,setDevice]=useState(""),[outputs,setOutputs]=useState<MediaDeviceInfo[]>([]),[sink,setSink]=useState(""),[permission,setPermission]=useState(false),[monitor,setMonitor]=useState(false),[takes,setTakes]=useState<Recording[]>([]),[player,setPlayer]=useState<{id:string;url:string}|null>(null);
- const ctx=useRef<AudioContext|null>(null),rack=useRef<LiveRack|null>(null),input=useRef<MediaStreamAudioSourceNode|null>(null),stream=useRef<MediaStream|null>(null),release=useRef<(()=>void)|null>(null),session=useRef<Session|null>(null),values=useRef(fx),state=useRef<Mode>("idle"),alive=useRef(true),operation=useRef(false),playerRef=useRef<HTMLAudioElement|null>(null),urlRef=useRef(""),epoch=useRef(0),chosen=useRef(""),monitoring=useRef(false),takeStart=useRef(0),meter=useRef(new Float32Array(1024)),dropAfter=useRef(false);
+ const ctx=useRef<AudioContext|null>(null),rack=useRef<LiveRack|null>(null),input=useRef<MediaStreamAudioSourceNode|null>(null),stream=useRef<MediaStream|null>(null),release=useRef<(()=>void)|null>(null),session=useRef<Session|null>(null),values=useRef(fx),state=useRef<Mode>("idle"),alive=useRef(true),operation=useRef(false),playerRef=useRef<HTMLAudioElement|null>(null),urlRef=useRef(""),epoch=useRef(0),chosen=useRef(""),monitoring=useRef(false),takeStart=useRef(0),meter=useRef(new Float32Array(2048)),rawHold=useRef({peak:0,time:0}),dropAfter=useRef(false);
  function change(m:Mode){state.current=m;if(alive.current)setMode(m);}
  function notice(s:string){if(alive.current)setStatus(s);}
  async function refresh(){try{const list=await recordings();if(alive.current)setTakes(list);}catch(e){notice(audioError(e));}}
@@ -24,7 +25,7 @@ export default function RecorderApp(){
  function listen(on:boolean){monitoring.current=on;rack.current?.monitoring(on);if(alive.current)setMonitor(on);}
  function closeGraph(){
   listen(false);const st=stream.current;stream.current=null;st?.getTracks().forEach(t=>t.stop());input.current?.disconnect();input.current=null;rack.current?.dispose();rack.current=null;release.current?.();release.current=null;
-  if(alive.current){setConnected(false);setPeak(0);}
+  if(alive.current){setConnected(false);setPeak(0);setRawPeak(0);setReduction(0);rawHold.current={peak:0,time:0};}
  }
  async function ready(){if(!ctx.current||ctx.current.state==="closed")ctx.current=new AudioContext({latencyHint:"interactive"});const a=ctx.current;if(a.state!=="running")await a.resume();if(a.state!=="running")throw Error("Moteur audio suspendu.");return a;}
  function found(result:Awaited<ReturnType<typeof listLoopDevices>>){setDevices(result.usb);setOutputs(result.outputs);setPermission(!result.usb.length);const d=result.usb.find(x=>x.deviceId===chosen.current)||result.usb[0];chosen.current=d?.deviceId||"";setDevice(chosen.current);return d;}
@@ -41,10 +42,10 @@ export default function RecorderApp(){
    closeGraph();release.current=await captureLock();const usb=await openLoopUsb(d);stream.current=usb.stream;
    if(e!==epoch.current||!alive.current)throw Error("Connexion annulée.");
    if(!a.audioWorklet)throw Error("AudioWorklet indisponible : utilise Chrome.");
-   await a.audioWorklet.addModule(import.meta.env.BASE_URL+"piano-record-v1.worklet.js");
+   await a.audioWorklet.addModule(import.meta.env.BASE_URL+"piano-record-v2.worklet.js");
    if(e!==epoch.current||!alive.current)throw Error("Connexion annulée.");
    const r=new LiveRack(a,values.current);rack.current=r;const source=a.createMediaStreamSource(usb.stream);input.current=source;source.connect(r.input);
-   r.output.port.onmessage=event=>receive(r,event.data);
+   r.output.port.onmessage=event=>{const d=event.data;if(rack.current!==r)return;if(d.meter){if(alive.current){setPeak(d.peak);setReduction(d.reduction);}return;}receive(r,d);};
    r.output.onprocessorerror=()=>{if(rack.current===r)interrupt("Moteur audio interrompu.");};
    usb.track.addEventListener("ended",()=>{if(stream.current===usb.stream)interrupt("Piano USB déconnecté.");});
    usb.track.addEventListener("mute",()=>{if(stream.current===usb.stream&&session.current)interrupt("Entrée USB interrompue.");});
@@ -93,7 +94,7 @@ export default function RecorderApp(){
   const id=window.setInterval(()=>{
    const a=ctx.current,r=rack.current,s=session.current,tr=stream.current?.getAudioTracks()[0];
    if(tr?.readyState==="ended"&&!dropAfter.current){interrupt("Piano déconnecté.");}
-   if(r&&a?.state==="running"){r.meter.getFloatTimeDomainData(meter.current);let p=0;for(const x of meter.current)p=Math.max(p,Math.abs(x));setPeak(p);}
+   if(r&&a?.state==="running"){let p=0;for(const n of r.inputMeters){n.getFloatTimeDomainData(meter.current);for(const x of meter.current)p=Math.max(p,Math.abs(x));}const now=performance.now();if(p>=rawHold.current.peak||now-rawHold.current.time>1500)rawHold.current={peak:p,time:now};setRawPeak(rawHold.current.peak);}
    if(!s||s.finishing)return;
    if(state.current==="recording"&&a){setSeconds(Math.min(MAX_SECONDS,Math.max(0,a.currentTime-takeStart.current)));if(a.state!=="running")interrupt("Audio suspendu.");}
    const now=performance.now();
@@ -122,10 +123,10 @@ export default function RecorderApp(){
  </section>:<>
  <section className="record-panel"><div className="record-top"><span className={connected?"connection-dot on":"connection-dot"}/><span>{connected?"USB connecté":"Piano non connecté"}</span><span className="rec-spacer"/><span>{ctx.current?.sampleRate?Math.round(ctx.current.sampleRate/1000*10)/10+" kHz":""}</span></div>
  <div className={"record-clock "+(mode==="recording"?"live":"")}>{clock(seconds)}</div>
- <div className="rec-meter" role="meter" aria-label="Niveau audio traité" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(peak*100)}><span style={{width:Math.min(100,Math.sqrt(peak)*100)+"%"}}/></div>
+ <div className="rec-levels"><div><span>Entrée USB</span><strong>{connected?db(rawPeak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau USB brut" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(rawPeak*100))}><span style={{width:Math.min(100,Math.sqrt(rawPeak)*100)+"%",background:rawPeak>=.985?"#e58d83":undefined}}/></div><div><span>Sortie enregistrée</span><strong>{connected?db(peak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau audio traité" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(peak*100))}><span style={{width:Math.min(100,Math.sqrt(peak)*100)+"%"}}/></div>{slider("inputDb","Gain d’entrée"," dB")}{rawPeak>=.985&&<p className="rec-warning">Entrée USB proche de la saturation. Baisse le niveau envoyé par le piano : le gain de l’app ne peut pas réparer un signal déjà écrêté.</p>}{reduction>3&&<p className="rec-warning">Limiteur actif : −{reduction.toFixed(1)} dB. Baisse le gain d’entrée pour préserver la dynamique.</p>}</div>
  <button className={"rec-primary "+(recording?"recording":"")} disabled={busy||mode==="starting"||mode==="stopping"} onClick={()=>recording?requestStop():void start()}>{mode==="recording"?"■ Arrêter":mode==="stopping"?"Sauvegarde…":mode==="starting"?"Démarrage…":connected?"● Enregistrer":"Connecter le piano"}</button>
  <label className="rec-monitor"><input type="checkbox" checked={monitor} disabled={!connected||busy} onChange={e=>{if(e.target.checked){if(!confirm("Désactive Audio Loopback sur le Yamaha. Utilise de préférence un casque sur la sortie audio pour éviter le double son. Activer le retour traité ?"))return;stopPlayer();}listen(e.target.checked);}}/>Écouter le son traité</label>
- <p className="rec-caption">Le son avec les FX est enregistré. Durée max. 3 min.</p></section>
+ <p className="rec-caption">Le son avec les FX est enregistré. Gain initial −9 dB. Durée max. 3 min.</p></section>
  <section className="rec-fx"><div className="section-head"><h2>Effets en direct</h2><button onClick={reset}>Naturel</button></div>
  <div className="rec-eq"><h3>Égaliseur</h3>{slider("bass","Graves"," dB")}{slider("mid","Médiums"," dB")}{slider("treble","Aigus"," dB")}</div>
  <div className="rec-fx-grid">{slider("felt","Feutré"," %")}{slider("reverb","Reverb"," %")}{slider("delay","Delay"," %")}{slider("width","Stéréo"," %")}{slider("ceiling","Limiteur"," dB")}</div></section>
