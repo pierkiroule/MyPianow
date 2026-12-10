@@ -434,7 +434,7 @@ fieldset label,
   flex: 1;
 }
 #clips.timeline {
-  max-height: min(32dvh, 250px);
+  max-height: clamp(115px, 24dvh, 214px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
