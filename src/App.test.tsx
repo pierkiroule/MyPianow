@@ -4,7 +4,7 @@ import App from "./App";
 import StudioApp from "./app/StudioApp";
 it("renders the voice studio without opening audio, MIDI or microphone", () => {
   const html=renderToStaticMarkup(<App/>);
-  for(const label of ["Pianow","Looper piano","Reverb","Delay","Glitch","Couches","Enregistrer","WAV"])expect(html).toContain(label);
+  for(const label of ["Pianow","Looper piano · audio USB","Reverb","Delay","Glitch","Couches","Enregistrer","WAV"])expect(html).toContain(label);
   expect(html).not.toContain("Déclencheurs intelligents");
   expect(html).not.toContain("Activer la voix");
 });
