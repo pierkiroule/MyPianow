@@ -11,6 +11,7 @@ test("Pianow records score and hardware trigger automations, exports and restore
  await page.goto("/");
  const gear=page.getByRole("button",{name:"Configuration USB audio et MIDI"});
  await gear.click();await page.getByRole("button",{name:"Connecter USB MIDI"}).click();
+ await page.getByText("Scénarios et déclencheurs avancés (facultatif)",{exact:true}).click();
  const workshop=page.getByRole("region",{name:"Déclencheurs intelligents"});
  await workshop.getByLabel("Importer une bande-son").setInputFiles({name:"poeme-test.wav",mimeType:"audio/wav",buffer:shortWav()});
  await expect(workshop.getByText("poeme-test.wav · 1.0 s")).toBeVisible();
@@ -36,5 +37,5 @@ test("Pianow records score and hardware trigger automations, exports and restore
  expect(saved.tracks[0].events.some((e:{fx?:string;value?:number})=>e.fx==="reverb"&&e.value===.6)).toBe(true);
  expect(saved.tracks[0].events.some((e:{fx?:string;value?:number})=>e.fx==="delay"&&e.value===.6)).toBe(true);
  const download=page.waitForEvent("download");await page.getByRole("button",{name:"WAV",exact:true}).click();expect((await download).suggestedFilename()).toBe("Pianow.wav");
- await page.reload();await gear.click();await expect(workshop.getByText("poeme-test.wav · 1.0 s")).toBeVisible();expect(errors).toEqual([]);
+ await page.reload();await gear.click();await page.getByText("Scénarios et déclencheurs avancés (facultatif)",{exact:true}).click();await expect(workshop.getByText("poeme-test.wav · 1.0 s")).toBeVisible();expect(errors).toEqual([]);
 });
