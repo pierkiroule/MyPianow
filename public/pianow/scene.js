@@ -41,6 +41,11 @@ if (!family?.pianos?.length) {
 project = family.pianos.find((p) => p.id === family.active) || family.pianos[0];
 const status = (s) => {
   if ($("status").textContent !== s) $("status").textContent = s;
+  if ($("settings").open) {
+    $("settings-status").hidden = false;
+    $("settings-status").textContent = s;
+  }
+  if ($("score").open) $("score-notice").textContent = s;
 };
 const skin = () =>
   project.skins.find((s) => s.id === project.selected) || project.skins[0];
@@ -96,12 +101,16 @@ function render() {
     ...project.skins.map((x) => new Option(x.name, x.id)),
   );
   $("skin").value = skin().id;
-  $("count").textContent = project.clips.length
-    ? String(project.clips.length)
-    : "";
-  $("feed").textContent = "Nourrir " + project.name + " du dernier export";
+  $("score").hidden = !project.clips.length;
+  if (!project.clips.length) $("score").open = false;
+  $("count").textContent = project.clips.length + (project.clips.length === 1 ? " passage" : " passages");
+  $("video-control").hidden = skin().source !== "video";
+  $("demo-source").hidden = skin().source !== "demo";
+  $("mic").hidden = skin().source !== "mic";
+  $("feed").textContent = "Donner ce morceau à " + project.name;
   $("feed").disabled =
     !lastExport || project.meals.includes(lastExport.key) || working;
+  $("export-done").hidden = $("feed").disabled;
   $("memory").textContent = project.meals.length
     ? project.meals.length +
       " morceau(x) transmis. " +
@@ -114,11 +123,18 @@ function render() {
   $("listen").disabled = !project.clips.length || working;
   $("listen").textContent = transport ? "Arrêter" : "Écouter";
   $("export").disabled = !project.clips.length || working;
-  $("keep").disabled = working;
+  updateKeep();
+  const openRows = new Set([...$("clips").querySelectorAll("details[open]")].map((row) => row.dataset.id));
   $("clips").replaceChildren(
     ...project.clips.map((clip, i) => {
       const li = document.createElement("li"),
-        name = document.createElement("span");
+        row = document.createElement("details"),
+        name = document.createElement("summary"),
+        tools = document.createElement("div");
+      row.dataset.id = clip.id;
+      row.name = "passages";
+      row.open = openRows.has(clip.id);
+      tools.className = "clip-tools";
       name.textContent =
         "Passage " +
         (i + 1) +
@@ -126,27 +142,28 @@ function render() {
         clip.at.toFixed(1) +
         " s · " +
         clip.profile.skin.name;
-      li.append(name);
+      row.append(name, tools);
+      li.append(row);
       for (const [label, title, fn] of [
         [
-          "−",
+          "Plus tôt",
           "Avancer d’une seconde",
           () => (clip.at = Math.max(0, clip.at - 1)),
         ],
         [
-          "+",
+          "Plus tard",
           "Reculer d’une seconde",
           () => (clip.at = Math.min(300, clip.at + 1)),
         ],
         [
-          "◎",
+          "Superposer",
           "Superposer au passage précédent",
           () => {
             if (i > 0) clip.at = project.clips[i - 1].at;
           },
         ],
         [
-          "↻",
+          "Changer la réponse",
           "Réinterpréter avec le caractère et l’assignation de la peau active",
           () => {
             const p = profile();
@@ -159,7 +176,7 @@ function render() {
           },
         ],
         [
-          "⧉",
+          "Dupliquer",
           "Dupliquer le passage",
           () => {
             if (project.clips.length < 32)
@@ -170,20 +187,20 @@ function render() {
               });
           },
         ],
-        ["×", "Retirer le passage", () => project.clips.splice(i, 1)],
+        ["Retirer", "Retirer le passage", () => project.clips.splice(i, 1)],
       ]) {
         const b = document.createElement("button");
         b.type = "button";
         b.textContent = label;
         b.title = title;
         b.setAttribute("aria-label", title + " " + (i + 1));
-        b.disabled = working || Boolean(transport);
+        b.disabled = working || Boolean(transport) || (label === "Superposer" && i === 0);
         b.addEventListener("click", () => {
           fn();
           save();
           render();
         });
-        li.append(b);
+        tools.append(b);
       }
       return li;
     }),
@@ -339,7 +356,11 @@ function pedal(ch, value) {
   else pedalChannels.delete(ch);
   controls.push({ t: nowRel(), ch, cc: 64, value });
 }
+function updateKeep() {
+  $("keep").disabled = working || !notes.length;
+}
 function updateKeys() {
+  updateKeep();
   for (const b of $("keys").children)
     b.setAttribute(
       "aria-pressed",
@@ -373,6 +394,7 @@ addEventListener("keydown", (e) => {
     i < 0 ||
     e.repeat ||
     working ||
+    $("settings").open ||
     e.altKey ||
     e.ctrlKey ||
     e.metaKey ||
@@ -430,6 +452,7 @@ $("midi").onclick = async () => {
         "MIDI indisponible ici. Essaie Chrome ou Edge sur ordinateur.",
       );
     midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+    $("midi-ports").hidden = false;
     midiAccess.onstatechange = syncMidi;
     syncMidi();
     status("MIDI autorisé. Choisis l’entrée et la sortie Yamaha sous la peau.");
@@ -661,6 +684,7 @@ setInterval(() => {
     signal = signal.filter((x) => x.t >= decision);
     if (notes.length) captureStart = Math.max(decision, notes[0].t);
     else if (!held.size) captureStart = null;
+    updateKeep();
   }
 }, 500);
 function timelineEnd() {
@@ -1029,6 +1053,7 @@ $("audioInputs").onclick = async () => {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     await pianoDevices();
+    $("audio-ports").hidden = false;
     status(
       "Choisis explicitement l’entrée USB Yamaha. Aucune prise n’est en cours.",
     );
@@ -1194,7 +1219,7 @@ $("export").onclick = async () => {
     };
     project.meal = lastExport;
     save();
-    $("settings").open = true;
+    $("score").open = true;
     status(
       "WAV prêt. Si ce morceau compte, tu peux le transmettre à " +
         project.name +
@@ -1297,6 +1322,7 @@ $("skin").onchange = () => {
 };
 $("newSkin").onclick = () => {
   $("skinBuilder").hidden = !$("skinBuilder").hidden;
+  $("newSkin").setAttribute("aria-expanded", String(!$("skinBuilder").hidden));
   if (!$("skinBuilder").hidden) $("skinName").focus();
 };
 $("saveSkin").onclick = () => {
@@ -1323,6 +1349,7 @@ $("saveSkin").onclick = () => {
   project.skins.push(p);
   project.selected = p.id;
   $("skinBuilder").hidden = true;
+  $("newSkin").setAttribute("aria-expanded", "false");
   $("skinName").value = "";
   save();
   render();
@@ -1346,4 +1373,13 @@ addEventListener("pagehide", () => {
   stopWet();
   if (videoURL) URL.revokeObjectURL(videoURL);
 });
+$("open-settings").onclick = () => {
+  $("settings-status").textContent = "";
+  $("settings-status").hidden = true;
+  $("settings").showModal();
+};
+$("settings").querySelectorAll(".settings-section").forEach((section) => {
+  section.name = "settings-section";
+});
+
 render();
