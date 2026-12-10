@@ -35,7 +35,7 @@ export class PianoBus {
   private targets:Record<FX,number>={reverb:0,delay:0,glitch:0};
   private voices=new Map<string,{gain:GainNode;osc:OscillatorNode[];start:number;held:boolean}>();
   private pedal=new Set<number>(); private nodes:AudioNode[]=[]; private active=new Set<OscillatorNode>(); private disposed=false;
-  constructor(private ctx:BaseAudioContext,output:AudioNode,bpm:number,volume:number){
+  constructor(private ctx:BaseAudioContext,output:AudioNode,bpm:number,volume:number,wetOutput?:AudioNode){
     const g=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
     this.input=g(1); this.volume=g(volume); this.volume.connect(output);
     this.input.connect(this.volume);
@@ -46,6 +46,7 @@ export class PianoBus {
     const repeat=ctx.createDelay(1);repeat.delayTime.value=60/bpm/4;this.nodes.push(repeat);
     this.repeatInput=g(1);this.repeatFeedback=g(0);this.repeatWet=g(0);
     this.input.connect(this.repeatInput).connect(repeat);repeat.connect(this.repeatFeedback).connect(repeat);repeat.connect(this.repeatWet).connect(this.volume);
+    if(wetOutput){this.wet.connect(wetOutput);this.echo.connect(wetOutput);this.repeatWet.connect(wetOutput);}
   }
   fx(key:FX,value:number,t=this.ctx.currentTime,fade?:number){
     if(this.disposed||!Number.isFinite(value))return;
