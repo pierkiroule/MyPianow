@@ -18,7 +18,7 @@ export function phase(origin:number,duration:number,now:number){return Math.max(
 // One independent voice/effect bus per cycle; audio-clock lookahead prevents timer drift.
 // Keep tails briefly across the seam, and dispose all buses when stopped.
 export class LoopPlayback{
- private cursor=0;private jobs:{bus:PianoBus;player:Lookahead;end:number;id:string}[]=[];
+ private cursor=0;private jobs:{bus:PianoBus;player:Lookahead;end:number;id:string}[]=[];private cycles=new Map<number,Set<string>>();
  constructor(private ctx:AudioContext,private out:AudioNode,private origin:number,private project:()=>LoopProject){}
  tick(){
   const now=this.ctx.currentTime,p=this.project(),d=p.duration;if(d<MIN_LOOP)return;
@@ -26,10 +26,14 @@ export class LoopPlayback{
   if(this.origin+this.cursor*d<now-d)this.cursor=Math.max(this.cursor,Math.floor((now-this.origin)/d));
   while(this.origin+this.cursor*d<=now+horizon){
    const at=this.origin+this.cursor++*d;
-   if(at+d<=now)continue;
+   if(at+d>now)this.cycles.set(at,new Set());
+  }
+  for(const [at,ids] of this.cycles){
+   if(now>at+.075){this.cycles.delete(at);continue;}
    for(const t of p.layers){
-    if(t.muted)continue;
-    const bus=new PianoBus(this.ctx,this.out,p.bpm,t.volume);
+    if(ids.has(t.id))continue;ids.add(t.id);
+    // Keep muted buses available for instant unmute within the cycle.
+    const bus=new PianoBus(this.ctx,this.out,p.bpm,t.muted?0:t.volume);
     this.jobs.push({bus,player:new Lookahead(bus,t,at),end:at+d+1.25,id:t.id});
    }
   }
@@ -41,5 +45,5 @@ export class LoopPlayback{
  }
  // Edits apply instantly to current cycles and are respected by future cycles.
  mix(id:string,volume:number){for(const j of this.jobs)if(j.id===id)j.bus.volume.gain.setTargetAtTime(volume,this.ctx.currentTime,.015);}
- stop(){for(const j of this.jobs)j.bus.stop();this.jobs=[];}
+ stop(){for(const j of this.jobs)j.bus.stop();this.jobs=[];this.cycles.clear();}
 }
