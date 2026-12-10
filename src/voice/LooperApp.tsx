@@ -28,7 +28,7 @@ export default function LooperApp(){
   return ctx;
  }
  function initTake(start:number,end:number){take.current={start,end,events:keys.map(k=>({t:0,fx:k,value:f.current[k],fade:c.current[k].in}))};}
- function append(e:Event,at:number){const t=take.current;if(t&&at>=t.start&&at<t.end&&t.events.length<30000)t.events.push({...e,t:at-t.start});}
+ function append(e:Event,at:number){const t=take.current;if(!t)return;if(at<t.start&&"fx"in e){t.events=t.events.filter(x=>!("fx"in x&&x.fx===e.fx));t.events.push({...e,t:0});return;}if(at>=t.start&&at<t.end&&t.events.length<30000)t.events.push({...e,t:at-t.start});}
  function midi(data:number[]){
   const ctx=audio.current;if(!ctx||ctx.state!=="running"||!live.current||!validMidi(data))return;
   const now=ctx.currentTime;live.current.midi(data,now);append({t:0,midi:data},now);
@@ -92,8 +92,8 @@ export default function LooperApp(){
    }
   },20);
   const hidden=()=>{if(document.visibilityState==="hidden"){stop();setStatus("Session interrompue. Boucles conservées.");}};
-  document.addEventListener("visibilitychange",hidden);
-  return()=>{clearInterval(id);document.removeEventListener("visibilitychange",hidden);epoch.current++;player.current?.stop();live.current?.stop();if(port.current)port.current.onmidimessage=null;if(access.current)access.current.onstatechange=null;void audio.current?.close();};
+  document.addEventListener("visibilitychange",hidden);window.addEventListener("pagehide",stop);
+  return()=>{clearInterval(id);document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",stop);epoch.current++;player.current?.stop();live.current?.stop();if(port.current)port.current.onmidimessage=null;if(access.current)access.current.onstatechange=null;void audio.current?.close();};
  },[]);
  useEffect(()=>{if(mode==="idle"||!navigator.wakeLock)return;let active=true,lock:WakeLockSentinel|undefined;void navigator.wakeLock.request("screen").then(l=>{if(active)lock=l;else void l.release();}).catch(()=>{});return()=>{active=false;void lock?.release().catch(()=>{});};},[mode==="idle"]);
  async function toggleFx(k:FX){
