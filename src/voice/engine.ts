@@ -57,14 +57,17 @@ export class PianoBus {
   stop(){if(this.disposed)return;this.disposed=true;for(const o of this.active){try{o.stop(this.ctx.currentTime);}catch{/* already ended */}}this.active.clear();this.voices.clear();this.pedal.clear();for(const node of this.nodes)node.disconnect();}
 }
 export function orderedEvents(track:Track):Event[]{
-  const end=Math.max(0,track.duration);
-  return [...track.events.filter(e=>Number.isFinite(e.t)&&e.t>=0&&e.t<=end),{t:end,fx:"glitch" as const,value:0}].sort((a,b)=>a.t-b.t);
+  const end=Number.isFinite(track.duration)?Math.max(0,track.duration):0;
+  const events=track.events.filter(e=>Number.isFinite(e.t)&&e.t>=0&&e.t<=end&&("midi"in e?validMidi(e.midi):["reverb","delay","glitch"].includes(e.fx)&&Number.isFinite(e.value)));
+  for(let ch=0;ch<16;ch++){events.push({t:end,midi:[176+ch,64,0]},{t:end,midi:[176+ch,123,0]});}
+  events.push({t:end,fx:"glitch",value:0});
+  return events.sort((a,b)=>a.t-b.t);
 }
 export function schedule(bus:PianoBus,track:Track,start:number){for(const e of orderedEvents(track))bus.event(e,start+e.t);}
 // Audio-clock scheduling with bounded lookahead; no timer-driven note onset.
 export class Lookahead {
  private cursor=0;private events:Event[];
- constructor(private bus:PianoBus,track:Track,private start:number){this.events=orderedEvents(track);}
+ constructor(private bus:Pick<PianoBus,"event">,track:Track,private start:number){this.events=orderedEvents(track);}
  tick(now:number,horizon=.12){while(this.cursor<this.events.length&&this.start+this.events[this.cursor].t<=now+horizon){const e=this.events[this.cursor++];this.bus.event(e,Math.max(now,this.start+e.t));}}
  get done(){return this.cursor===this.events.length;}
 }
