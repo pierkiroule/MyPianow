@@ -3,6 +3,7 @@ import {MAX_LAYERS,MAX_LAYER_SECONDS} from "./layerMix";
 import type {Recording} from "./recordingStore";
 type Props={project:LayerProject;projects:LayerProject[];takes:Recording[];locked:boolean;connected:boolean;previewing:boolean;onChoose:(id:string)=>void;onChange:(p:LayerProject)=>void;onPreview:()=>void;onRecord:()=>void;onMix:()=>void;onClose:()=>void;onDelete:()=>void};
 export default function LayerStudio({project,projects,takes,locked,connected,previewing,onChoose,onChange,onPreview,onRecord,onMix,onClose,onDelete}:Props){
+ const candidates=takes.filter(t=>t.status!=="recording"&&t.frames/t.rate<=MAX_LAYER_SECONDS&&!project.tracks.some(l=>l.takeId===t.id));
  const missing=project.tracks.some(t=>!takes.some(x=>x.id===t.takeId)),duration=Math.max(0,...project.tracks.map(l=>{const t=takes.find(x=>x.id===l.takeId);return t?t.frames/t.rate+l.offset:0;})),tooLong=duration>MAX_LAYER_SECONDS+.001;
  function patch(i:number,v:Partial<Layer>){onChange({...project,tracks:project.tracks.map((t,j)=>i===j?{...t,...v}:t)});}
  return <section className="layer-studio" aria-label="Studio multipiste">
@@ -17,6 +18,7 @@ export default function LayerStudio({project,projects,takes,locked,connected,pre
  </article>;})}</div>
  {missing||tooLong?<p className="rec-warning">{missing?"Une piste source manque. Retire-la.":"Composition limitée à 3 minutes."}</p>:null}
  <div className="layer-actions"><button disabled={locked||missing||tooLong} onClick={onPreview}>{previewing?"■ Arrêter":"▶ Écouter"}</button><button className="morpho-save" disabled={locked||previewing||missing||tooLong||project.tracks.length>=MAX_LAYERS} onClick={onRecord}>{connected?"＋ Enregistrer une piste":"Connecter le piano"}</button><button disabled={locked||previewing||missing||tooLong} onClick={onMix}>Créer le mix final</button></div>
+ {candidates.length>0&&project.tracks.length<MAX_LAYERS&&<details><summary>Ajouter une prise existante</summary><select aria-label="Ajouter une prise existante" value="" disabled={locked||previewing} onChange={e=>{const t=candidates.find(x=>x.id===e.target.value);if(t)onChange({...project,tracks:[...project.tracks,{takeId:t.id,offset:0,volume:.8,muted:false}]});}}><option value="">Choisir une prise</option>{candidates.map(t=><option key={t.id} value={t.id}>{t.name||new Date(t.created).toLocaleString("fr-FR")}</option>)}</select></details>}
  <p className="rec-caption">Joue sur les pistes précédentes. Chaque nouvelle piste reste indépendante. Le mix final apparaît dans tes créations, exportable en WAV ou MP3.</p><button disabled={locked||previewing} onClick={onDelete}>Supprimer la composition (garder les prises)</button>
  </section>;
 }
