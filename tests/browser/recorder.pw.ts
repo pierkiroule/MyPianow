@@ -3,8 +3,7 @@ import {installUsbFixture} from "./usbFixture";
 test("records processed USB audio, changes FX during capture, restores and exports the same PCM",async({page})=>{
  await installUsbFixture(page);await page.goto("/");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
- await page.getByRole("button",{name:"Connecter audio USB",exact:true}).click();
- await page.getByRole("button",{name:"Prêt à jouer",exact:true}).click();
+
  await page.getByRole("button",{name:"Enregistrer",exact:false}).click();
  await expect(page.getByRole("button",{name:"Arrêter",exact:false})).toBeVisible();
  await page.waitForTimeout(500);
