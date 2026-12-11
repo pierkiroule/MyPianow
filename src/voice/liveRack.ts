@@ -5,12 +5,13 @@ export const limits:Record<keyof LiveFx,[number,number]>={inputDb:[-24,0],bass:[
 export function cleanFx(input:Partial<LiveFx>):LiveFx{const out=neutral();for(const key of Object.keys(out) as (keyof LiveFx)[]){const v=input?.[key];if(typeof v==="number"&&Number.isFinite(v))out[key]=Math.max(limits[key][0],Math.min(limits[key][1],v));}return out;}
 export type MonitorMode="off"|"wet"|"full";
 export class LiveRack{
- readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;
+ readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;readonly returnMeter:AnalyserNode;
  private bass:BiquadFilterNode;private mid:BiquadFilterNode;private treble:BiquadFilterNode;private felt:BiquadFilterNode;private feltCut:BiquadFilterNode;
- private drumMonitor:GainNode;private wetMonitor:GainNode;private monitorMode:MonitorMode="off";private drumAllowed=false;private disposed=false;private probeStop:(()=>void)|null=null;private wetLimiter:AudioWorkletNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
+ private drumMonitor:GainNode;private wetMonitor:GainNode;private wetBoost:GainNode;private returnMix:GainNode;private returnLevel=1;private monitorMode:MonitorMode="off";private drumAllowed=false;private disposed=false;private probeStop:(()=>void)|null=null;private wetLimiter:AudioWorkletNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
  constructor(private ctx:AudioContext,initial:LiveFx){
   const gain=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
   const eq=(type:BiquadFilterType,f:number)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=.707;this.nodes.push(n);return n;};
+  this.returnMix=gain(1);this.returnMeter=ctx.createAnalyser();this.returnMeter.fftSize=2048;this.nodes.push(this.returnMeter);this.returnMix.connect(this.returnMeter).connect(ctx.destination);
   this.input=gain(1);this.pre=gain(10**(-9/20));this.bass=eq("lowshelf",150);this.mid=eq("peaking",850);this.treble=eq("highshelf",3500);this.felt=eq("highshelf",1800);
   // A second shelf adds a softer upper register; both are identity at felt=0.
   this.feltCut=eq("highshelf",5200);
@@ -23,14 +24,14 @@ export class LiveRack{
   this.echo=gain(0);this.feedback=gain(0);this.feltCut.connect(delay);delay.connect(this.echo).connect(sum);this.echo.connect(wet);delay.connect(this.feedback).connect(delay);
   this.output=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.output);
   const split=ctx.createChannelSplitter(2);this.nodes.push(split);this.input.connect(split);this.inputMeters=[0,1].map(c=>{const n=ctx.createAnalyser();n.fftSize=2048;split.connect(n,c);this.nodes.push(n);return n;});
-  this.monitor=gain(0);sum.connect(this.output).connect(this.monitor).connect(ctx.destination);
+  this.monitor=gain(0);sum.connect(this.output).connect(this.monitor).connect(this.returnMix);
   // Drums are recorded by the master limiter even when piano monitoring is off.
   // The separate drum return is audible only when the processed master is muted.
   this.drumInput.connect(this.output);
   const drumLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(drumLimiter);
   drumLimiter.parameters.get("ceiling")!.value=10**(-2/20);
-  this.drumInput.connect(drumLimiter).connect(this.drumMonitor).connect(ctx.destination);
-  this.wetMonitor=gain(0);this.wetLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.wetLimiter);this.wetLimiter.parameters.get("ceiling")!.value=10**(-6/20);wet.connect(this.wetLimiter).connect(this.wetMonitor).connect(ctx.destination);
+  this.drumInput.connect(drumLimiter).connect(this.drumMonitor).connect(this.returnMix);
+  this.wetMonitor=gain(0);this.wetLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.wetLimiter);this.wetLimiter.parameters.get("ceiling")!.value=10**(-6/20);this.wetBoost=gain(2.5);wet.connect(this.wetBoost).connect(this.wetLimiter).connect(this.wetMonitor).connect(this.returnMix);
   this.update(initial,true);
  }
  update(values:LiveFx,immediate=false,fade?:number,force=false){
@@ -38,10 +39,11 @@ export class LiveRack{
   const set=(p:AudioParam,v:number,smooth=.045)=>{if(!immediate&&!force&&this.targets.get(p)===v)return;this.targets.set(p,v);if(immediate){p.cancelScheduledValues(now);p.setValueAtTime(v,now);return;}if(typeof p.cancelAndHoldAtTime==="function")p.cancelAndHoldAtTime(now);else{const current=p.value;p.cancelScheduledValues(now);p.setValueAtTime(current,now);}if(fade!==undefined)p.linearRampToValueAtTime(v,now+Math.max(.015,fade));else p.setTargetAtTime(v,now,smooth);};
   set(this.pre.gain,10**(fx.inputDb/20));set(this.bass.gain,fx.bass);set(this.mid.gain,fx.mid);set(this.treble.gain,fx.treble);
   set(this.felt.gain,-fx.felt*.1);set(this.feltCut.gain,-fx.felt*.08);
-  set(this.room.gain,fx.reverb*.0025,.12);set(this.echo.gain,fx.delay*.0025,.09);set(this.feedback.gain,fx.delay*.003,.09);
-  set(this.output.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("ceiling")!,10**(fx.ceiling/20));
+  set(this.room.gain,fx.reverb*.006,.12);set(this.echo.gain,fx.delay*.006,.09);set(this.feedback.gain,fx.delay*.003,.09);
+  set(this.wetLimiter.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("ceiling")!,10**(fx.ceiling/20));
  }
- monitoring(mode:MonitorMode|boolean){const m=mode===true?"full":mode===false?"off":mode,t=this.ctx.currentTime;this.monitorMode=m;if(m==="off")this.drumAllowed=false;for(const [g,v] of [[this.monitor,m==="full"?.75:0],[this.wetMonitor,m==="wet"?.6:0],[this.drumMonitor,m!=="full"&&(m==="wet"||this.drumAllowed)?.65:0]] as const){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.015);}}
+ monitoring(mode:MonitorMode|boolean){const m=mode===true?"full":mode===false?"off":mode,t=this.ctx.currentTime;this.monitorMode=m;if(m==="off")this.drumAllowed=false;for(const [g,v] of [[this.monitor,m==="full"?.75:0],[this.wetMonitor,m==="wet"?this.returnLevel:0],[this.drumMonitor,m!=="full"&&(m==="wet"||this.drumAllowed)?.65:0]] as const){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.015);}}
+ wetLevel(level:number){this.returnLevel=Math.max(.15,Math.min(1.5,level));if(this.monitorMode==="wet"){const t=this.ctx.currentTime;this.wetMonitor.gain.cancelScheduledValues(t);this.wetMonitor.gain.setTargetAtTime(this.returnLevel,t,.03);}}
  // Advisory check: a quiet frequency-coded return must not appear at the raw USB input.
  // A negative result is not proof; a positive or uncertain result prevents monitoring.
  async checkLoopback():Promise<"clear"|"detected"|"uncertain">{
