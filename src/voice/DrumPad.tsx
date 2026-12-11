@@ -3,10 +3,13 @@ import {DrumEngine,freshPattern,restoreDrums,savePattern,saveSample,resetSample,
 import type {DrumPattern,DrumSample} from "./drumEngine";
 import {capturePad,phoneMicrophones} from "./drumCapture";
 import type {LiveRack} from "./liveRack";
-type Props={rack:LiveRack|null;context:AudioContext|null;recording:boolean;locked:boolean;onNotice:(s:string)=>void;onSampleBusy:(v:boolean)=>void;onSilence:()=>void};
-export default function DrumPad({rack,context,recording,locked,onNotice,onSampleBusy,onSilence}:Props){
+type Props={rack:LiveRack|null;context:AudioContext|null;recording:boolean;locked:boolean;onNotice:(s:string)=>void;onSampleBusy:(v:boolean)=>void;onSilence:()=>void;onHit?:(slot:number,at:number,volume:number)=>void;suspended?:boolean;onPlaying?:(v:boolean)=>void};
+export default function DrumPad({rack,context,recording,locked,onNotice,onSampleBusy,onSilence,onHit,suspended,onPlaying}:Props){
  const [mode,setMode]=useState<"pads"|"sequence">("pads"),[pattern,setPattern]=useState(freshPattern),[samples,setSamples]=useState<DrumSample[]>([]),[loaded,setLoaded]=useState(false),[playing,setPlaying]=useState(false),[step,setStep]=useState(-1),[selected,setSelected]=useState(0),[edit,setEdit]=useState(false),[capture,setCapture]=useState<""|"opening"|"recording">(""),[busy,setBusy]=useState(false),[learn,setLearn]=useState(false),[micList,setMicList]=useState<MediaDeviceInfo[]>([]),[mic,setMic]=useState(""),[slots,setSlots]=useState<string[]>([]),[slot,setSlot]=useState("Pattern 1");
  const p=useRef(pattern),assets=useRef<DrumSample[]>([]),engine=useRef<DrumEngine|null>(null),own=useRef<AudioContext|null>(null),pending=useRef<Promise<void>>(Promise.resolve()),abort=useRef<AbortController|null>(null),alive=useRef(true),preparing=useRef(false),safe=useRef(false),generation=useRef(0),attached=useRef<LiveRack|null>(null);
+ const callbacks=useRef({onHit,onPlaying});callbacks.current={onHit,onPlaying};
+ useEffect(()=>{if(suspended)engine.current?.stop();},[suspended]);
+ useEffect(()=>{callbacks.current.onPlaying?.(playing);},[playing]);
  const note=(s:string)=>{if(alive.current)onNotice(s);};
  useEffect(()=>{alive.current=true;void restoreDrums().then(v=>{if(!alive.current)return;p.current=v.pattern;assets.current=v.samples;setPattern(v.pattern);setSamples(v.samples);}).catch(e=>note(String(e))).finally(()=>{if(alive.current)setLoaded(true);});void savedPatterns().then(v=>{if(alive.current)setSlots(v);}).catch(()=>{});return()=>{alive.current=false;++generation.current;abort.current?.abort();engine.current?.dispose();engine.current=null;void own.current?.close();own.current=null;};},[]);
  useEffect(()=>{++generation.current;safe.current=false;engine.current?.dispose();engine.current=null;attached.current=null;setPlaying(false);setLearn(false);if(own.current){void own.current.close();own.current=null;}return()=>{engine.current?.dispose();engine.current=null;};},[rack,context]);
@@ -21,10 +24,10 @@ export default function DrumPad({rack,context,recording,locked,onNotice,onSample
  async function ensure(){
   if(engine.current)return engine.current;
   const gen=generation.current,{ctx,out}=await audio();if(!alive.current||gen!==generation.current||document.hidden)throw Error("Sortie audio modifiée.");
-  const e=new DrumEngine(ctx,out,()=>p.current);for(const s of assets.current)e.setSample(s);e.onStep=v=>{if(alive.current)setStep(v);};e.onStop=()=>{if(alive.current){setPlaying(false);setLearn(false);}};engine.current=e;attached.current=rack;return e;
+  const e=new DrumEngine(ctx,out,()=>p.current);for(const s of assets.current)e.setSample(s);e.onHit=(slot,at,volume)=>callbacks.current.onHit?.(slot,at,volume);e.onStep=v=>{if(alive.current)setStep(v);};e.onStop=()=>{if(alive.current){setPlaying(false);setLearn(false);}};engine.current=e;attached.current=rack;return e;
  }
  async function hit(i:number){
-  if(!loaded||busy||locked||preparing.current)return;setSelected(i);preparing.current=true;try{const e=await ensure();e.hit(i);if(learn&&playing){const j=e.quantize();track(i,{steps:p.current.tracks[i].steps.map((v,k)=>k===j?true:v)});}}catch(e){note(String(e));}finally{preparing.current=false;}
+  if(!loaded||busy||locked||suspended||preparing.current)return;setSelected(i);preparing.current=true;try{const e=await ensure();e.hit(i);if(learn&&playing){const j=e.quantize();track(i,{steps:p.current.tracks[i].steps.map((v,k)=>k===j?true:v)});}}catch(e){note(String(e));}finally{preparing.current=false;}
  }
  async function transport(){if(!loaded||busy||locked||preparing.current)return;if(playing){engine.current?.stop();return;}preparing.current=true;try{const e=await ensure();e.start();setPlaying(true);}catch(e){note(String(e));}finally{preparing.current=false;}}
  async function assign(sample:DrumSample){await saveSample(sample);assets.current=[...assets.current.filter(s=>s.slot!==sample.slot),sample];engine.current?.setSample(sample);setSamples(assets.current);track(sample.slot,{name:sample.name});note("Sample sauvegardé.");}
@@ -36,7 +39,7 @@ export default function DrumPad({rack,context,recording,locked,onNotice,onSample
  }catch(e){note(String(e));}finally{abort.current=null;if(alive.current){setCapture("");setBusy(false);}onSampleBusy(false);}}
  async function reset(){if(recording||busy||locked)return;setBusy(true);onSampleBusy(true);try{await resetSample(selected);assets.current=assets.current.filter(s=>s.slot!==selected);setSamples(assets.current);engine.current?.reset(selected);track(selected,{name:freshPattern().tracks[selected].name});}catch(e){note(String(e));}finally{setBusy(false);onSampleBusy(false);}}
  async function patternSlot(save:boolean){if(playing||recording||busy||locked)return;setBusy(true);try{if(save){await storePattern(slot,p.current);setSlots(await savedPatterns());note(slot+" mémorisé.");}else if(slots.includes(slot)){const next=await recallPattern(slot);change({...next,tracks:next.tracks.map((t,i)=>({...t,name:p.current.tracks[i].name}))});}}catch(e){note(String(e));}finally{setBusy(false);}}
- const selectedSample=samples.find(s=>s.slot===selected),disabled=!loaded||busy||locked;
+ const selectedSample=samples.find(s=>s.slot===selected),disabled=!loaded||busy||locked||!!suspended;
  return <section className="pianow-drums" aria-label="Drum Pad">
  <div className="section-head"><h2>Drum Pad</h2><button className={playing?"active":""} disabled={disabled} onClick={()=>void transport()}>{playing?"■ Stop rythme":"▶ Jouer rythme"}</button></div>
  <div className="drum-tabs" role="group" aria-label="Mode Drum Pad"><button aria-pressed={mode==="pads"} className={mode==="pads"?"active":""} onClick={()=>setMode("pads")}>Pads</button><button aria-pressed={mode==="sequence"} className={mode==="sequence"?"active":""} onClick={()=>setMode("sequence")}>Séquenceur</button></div>
