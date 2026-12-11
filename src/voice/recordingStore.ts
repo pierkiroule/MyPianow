@@ -1,4 +1,5 @@
 import {openDB,type DBSchema} from "idb";
+export const MAX_TAKE_SECONDS=600;
 export type Recording={id:string;created:number;rate:number;frames:number;chunks:number;status:"recording"|"ready"|"interrupted";source:string;name?:string;parentId?:string};
 type Chunk={id:string;index:number;frames:number;channels:Float32Array[]};
 interface Schema extends DBSchema {takes:{key:string;value:Recording};chunks:{key:[string,number];value:Chunk;indexes:{byTake:string}}}
@@ -38,11 +39,15 @@ export async function recoverRecordings(){
  // Never reclassify another active tab's recording.
  if(navigator.locks)await navigator.locks.request("mypianow-capture",{ifAvailable:true},async lock=>{if(lock)await recover();});
 }
-export async function recordingChunks(t:Recording){const d=await database(),tx=d.transaction("chunks"),chunks:Float32Array[][]=[];let cursor=await tx.store.index("byTake").openCursor(t.id),frames=0;
- while(cursor){const c=cursor.value;if(c.index!==chunks.length||c.channels.length!==2||c.channels.some(v=>v.length!==c.frames))throw Error("Bloc audio manquant ou invalide.");chunks.push(c.channels);frames+=c.frames;cursor=await cursor.continue();}
- await tx.done;if(frames!==t.frames)throw Error("Prise audio incomplète.");return chunks;
+export async function* iterateRecordingChunks(t:Recording){
+ const d=await database();let index=0,frames=0;
+ while(index<t.chunks){const batch=await d.getAll("chunks",IDBKeyRange.bound([t.id,index],[t.id,Math.min(t.chunks-1,index+15)]),16);if(!batch.length)throw Error("Bloc audio manquant.");
+  for(const c of batch){if(c.index!==index++||c.id!==t.id||c.channels.length!==2||c.channels.some(v=>v.length!==c.frames))throw Error("Bloc audio manquant ou invalide.");frames+=c.frames;yield c.channels;}
+ }
+ if(frames!==t.frames)throw Error("Prise audio incomplète.");
 }
-export async function checkStorage(rate:number,seconds:number){
+export async function recordingChunks(t:Recording){const chunks:Float32Array[][]=[];for await(const channels of iterateRecordingChunks(t))chunks.push(channels);return chunks;}
+export async function checkStorage(rate:number,seconds:number,extraBytes=0){
  if(!navigator.storage?.estimate)return;
- const e=await navigator.storage.estimate();if(typeof e.quota==="number"&&typeof e.usage==="number"&&e.quota-e.usage<rate*seconds*8+8*1024*1024)throw Error("Espace local insuffisant pour cette prise. Exporte tes créations et libère de la place.");
+ const e=await navigator.storage.estimate();if(typeof e.quota==="number"&&typeof e.usage==="number"&&e.quota-e.usage<rate*seconds*8+8*1024*1024+Math.max(0,extraBytes))throw Error("Espace local insuffisant pour cette prise. Exporte tes créations et libère de la place.");
 }
