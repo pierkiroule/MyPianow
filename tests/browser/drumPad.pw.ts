@@ -9,8 +9,7 @@ test("drum pads and sequencer share pattern and the rhythm is present in the rec
  await drums.getByRole("button",{name:"Kick pas 1",exact:true}).click();
  await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
  await nav.getByRole("button",{name:"Jouer",exact:true}).click();await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
- await page.getByRole("button",{name:"Connecter audio USB",exact:true}).click();
- await page.getByRole("button",{name:"Prêt à jouer",exact:true}).click();await page.getByRole("button",{name:/^Rythme (↗|· en cours)$/}).click();
+await expect(page.getByRole("button",{name:"Enregistrer",exact:false})).toBeEnabled();await page.getByRole("button",{name:/^Rythme (↗|· en cours)$/}).click();
  await drums.getByRole("button",{name:"Séquenceur",exact:true}).click();
  await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
  // No piano signal: any nonzero PCM in the take must originate from the pads.
