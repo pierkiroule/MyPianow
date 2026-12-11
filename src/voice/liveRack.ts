@@ -6,7 +6,7 @@ export function cleanFx(input:Partial<LiveFx>):LiveFx{const out=neutral();for(co
 export class LiveRack{
  readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;
  private bass:BiquadFilterNode;private mid:BiquadFilterNode;private treble:BiquadFilterNode;private felt:BiquadFilterNode;private feltCut:BiquadFilterNode;
- private drumMonitor:GainNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];
+ private drumMonitor:GainNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
  constructor(private ctx:AudioContext,initial:LiveFx){
   const gain=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
   const eq=(type:BiquadFilterType,f:number)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=.707;this.nodes.push(n);return n;};
@@ -33,7 +33,7 @@ export class LiveRack{
  }
  update(values:LiveFx,immediate=false,fade?:number){
   const fx=cleanFx(values),now=this.ctx.currentTime;
-  const set=(p:AudioParam,v:number,smooth=.045)=>{if(immediate){p.cancelScheduledValues(now);p.setValueAtTime(v,now);return;}if(typeof p.cancelAndHoldAtTime==="function")p.cancelAndHoldAtTime(now);else{const current=p.value;p.cancelScheduledValues(now);p.setValueAtTime(current,now);}if(fade!==undefined)p.linearRampToValueAtTime(v,now+Math.max(.015,fade));else p.setTargetAtTime(v,now,smooth);};
+  const set=(p:AudioParam,v:number,smooth=.045)=>{if(!immediate&&this.targets.get(p)===v)return;this.targets.set(p,v);if(immediate){p.cancelScheduledValues(now);p.setValueAtTime(v,now);return;}if(typeof p.cancelAndHoldAtTime==="function")p.cancelAndHoldAtTime(now);else{const current=p.value;p.cancelScheduledValues(now);p.setValueAtTime(current,now);}if(fade!==undefined)p.linearRampToValueAtTime(v,now+Math.max(.015,fade));else p.setTargetAtTime(v,now,smooth);};
   set(this.pre.gain,10**(fx.inputDb/20));set(this.bass.gain,fx.bass);set(this.mid.gain,fx.mid);set(this.treble.gain,fx.treble);
   set(this.felt.gain,-fx.felt*.1);set(this.feltCut.gain,-fx.felt*.08);
   set(this.room.gain,fx.reverb*.0025,.12);set(this.echo.gain,fx.delay*.0025,.09);set(this.feedback.gain,fx.delay*.003,.09);
