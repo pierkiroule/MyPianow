@@ -10,7 +10,7 @@ class PianowRecord extends AudioWorkletProcessor {
   this.capacity=this.delay+2;this.peaks=new Float32Array(this.capacity);this.indices=new Float64Array(this.capacity);this.head=0;this.tail=0;this.frame=0;this.meterFrames=0;this.meterPeak=0;this.reduction=0;
   this.port.onmessage=e=>{
    const m=e.data;
-   if(m.type==="start"&&!this.take){this.take={id:m.id,n:0,total:0,parts:[new Float32Array(8192),new Float32Array(8192)],limit:Math.floor(sampleRate*180)};this.port.postMessage({id:m.id,started:true});}
+   if(m.type==="start"&&!this.take){this.take={id:m.id,n:0,total:0,parts:[new Float32Array(8192),new Float32Array(8192)],limit:Math.floor(sampleRate*180)};this.port.postMessage({id:m.id,started:true,at:currentTime});}
    if(m.type==="stop"&&this.take?.id===m.id)this.finish(m.reason||"");
   };
  }
