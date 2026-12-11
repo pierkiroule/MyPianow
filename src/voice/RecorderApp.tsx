@@ -6,6 +6,7 @@ import {captureLock} from "../engine/audio/devices";
 import {beginRecording,appendRecording,endRecording,recordings,recordingWav,deleteRecording} from "./recordingStore";
 import type {Recording} from "./recordingStore";
 import {download} from "../lib/wav";
+import DrumPad from "./DrumPad";
 import "./voice.css";
 type Mode="idle"|"starting"|"recording"|"stopping";
 type Session={meta:Recording;queue:Promise<void>;pending:number;started:boolean;finishing:boolean;fault:string;last:number;requested:number;frames:number};
@@ -15,7 +16,7 @@ function loadFx(){try{return cleanFx(JSON.parse(localStorage.getItem("pianow-rec
 function db(value:number){return value>.001?(20*Math.log10(value)).toFixed(1)+" dBFS":"−∞ dBFS";}
 function title(t:Recording){return new Date(t.created).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});}
 export default function RecorderApp(){
- const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0),[rawPeak,setRawPeak]=useState(0),[reduction,setReduction]=useState(0);
+ const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0),[rawPeak,setRawPeak]=useState(0),[reduction,setReduction]=useState(0),[sampleBusy,setSampleBusy]=useState(false);
  const [devices,setDevices]=useState<MediaDeviceInfo[]>([]),[device,setDevice]=useState(""),[outputs,setOutputs]=useState<MediaDeviceInfo[]>([]),[sink,setSink]=useState(""),[permission,setPermission]=useState(false),[monitor,setMonitor]=useState(false),[takes,setTakes]=useState<Recording[]>([]),[player,setPlayer]=useState<{id:string;url:string}|null>(null);
  const ctx=useRef<AudioContext|null>(null),rack=useRef<LiveRack|null>(null),input=useRef<MediaStreamAudioSourceNode|null>(null),stream=useRef<MediaStream|null>(null),release=useRef<(()=>void)|null>(null),session=useRef<Session|null>(null),values=useRef(fx),state=useRef<Mode>("idle"),alive=useRef(true),operation=useRef(false),playerRef=useRef<HTMLAudioElement|null>(null),urlRef=useRef(""),epoch=useRef(0),chosen=useRef(""),monitoring=useRef(false),takeStart=useRef(0),meter=useRef(new Float32Array(2048)),rawHold=useRef({peak:0,time:0}),dropAfter=useRef(false);
  function change(m:Mode){state.current=m;if(alive.current)setMode(m);}
@@ -76,7 +77,7 @@ export default function RecorderApp(){
  }
  function interrupt(reason:string){listen(false);if(session.current){dropAfter.current=true;requestStop(reason);}else{++epoch.current;closeGraph();notice(reason);}}
  async function start(){
-  if(operation.current||state.current!=="idle")return;if(!rack.current||!stream.current){openSettings();return;}
+  if(operation.current||sampleBusy||state.current!=="idle")return;if(!rack.current||!stream.current){openSettings();return;}
   operation.current=true;change("starting");setSeconds(0);const e=epoch.current;
   try{
    stopPlayer();const a=await ready(),r=rack.current;if(!r||!stream.current||e!==epoch.current)throw Error("Reconnecte le piano.");
@@ -108,10 +109,10 @@ export default function RecorderApp(){
   return()=>{alive.current=false;++epoch.current;clearInterval(id);document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",pagehide);const s=session.current;if(s&&!s.finishing)void finish(s,"Page fermée.");closeGraph();stopPlayer();void ctx.current?.close();};
  },[]);
  useEffect(()=>{if(mode==="idle"||!navigator.wakeLock)return;let valid=true,lock:WakeLockSentinel|undefined;void navigator.wakeLock.request("screen").then(l=>{if(valid)lock=l;else void l.release();}).catch(()=>{});return()=>{valid=false;void lock?.release().catch(()=>{});};},[mode==="idle"]);
- const recording=mode!=="idle",locked=recording||busy;
+ const recording=mode!=="idle",locked=recording||busy||sampleBusy;
  function slider(k:keyof LiveFx,label:string,suffix:string){return <label className="rec-slider" key={k}><span>{label}<strong>{fx[k]>0&&suffix===" dB"?"+":""}{fx[k]}{suffix}</strong></span><input aria-label={label} type="range" min={limits[k][0]} max={limits[k][1]} step={1} value={fx[k]} onChange={e=>update(k,+e.target.value)}/></label>;}
  return <main className="voice-studio simple-studio recorder-studio">
- <header><div><h1>Pianow <i>•°</i></h1><p>Enregistreur audio USB</p></div><button className="gear" aria-label="Configuration USB" aria-expanded={settings} disabled={recording} onClick={()=>settings?setSettings(false):openSettings()}>⚙</button></header>
+ <header><div><h1>Pianow <i>•°</i></h1><p>Enregistreur audio USB</p></div><button className="gear" aria-label="Configuration USB" aria-expanded={settings} disabled={locked} onClick={()=>settings?setSettings(false):openSettings()}>⚙</button></header>
  {settings?<section className="voice-settings mobile-config"><div className="section-head"><h2>Mon piano</h2><button onClick={()=>setSettings(false)}>Fermer</button></div>
  <button className="usb-connect" disabled={locked} onClick={()=>void connect()}>{busy?"Connexion…":connected?"Reconnecter le piano":"Connecter audio USB"}</button>
  {devices.length>1&&<select aria-label="Entrée audio USB" disabled={locked} value={device} onChange={e=>{closeGraph();chosen.current=e.target.value;setDevice(chosen.current);}}>{devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}</select>}
@@ -124,12 +125,13 @@ export default function RecorderApp(){
  <section className="record-panel"><div className="record-top"><span className={connected?"connection-dot on":"connection-dot"}/><span>{connected?"USB connecté":"Piano non connecté"}</span><span className="rec-spacer"/><span>{ctx.current?.sampleRate?Math.round(ctx.current.sampleRate/1000*10)/10+" kHz":""}</span></div>
  <div className={"record-clock "+(mode==="recording"?"live":"")}>{clock(seconds)}</div>
  <div className="rec-levels"><div><span>Entrée USB</span><strong>{connected?db(rawPeak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau USB brut" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(rawPeak*100))}><span style={{width:Math.min(100,Math.sqrt(rawPeak)*100)+"%",background:rawPeak>=.985?"#e58d83":undefined}}/></div><div><span>Sortie enregistrée</span><strong>{connected?db(peak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau audio traité" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(peak*100))}><span style={{width:Math.min(100,Math.sqrt(peak)*100)+"%"}}/></div>{slider("inputDb","Gain d’entrée"," dB")}{rawPeak>=.985&&<p className="rec-warning">Entrée USB proche de la saturation. Baisse le niveau envoyé par le piano : le gain de l’app ne peut pas réparer un signal déjà écrêté.</p>}{reduction>3&&<p className="rec-warning">Limiteur actif : −{reduction.toFixed(1)} dB. Baisse le gain d’entrée pour préserver la dynamique.</p>}</div>
- <button className={"rec-primary "+(recording?"recording":"")} disabled={busy||mode==="starting"||mode==="stopping"} onClick={()=>recording?requestStop():void start()}>{mode==="recording"?"■ Arrêter":mode==="stopping"?"Sauvegarde…":mode==="starting"?"Démarrage…":connected?"● Enregistrer":"Connecter le piano"}</button>
- <label className="rec-monitor"><input type="checkbox" checked={monitor} disabled={!connected||busy} onChange={e=>{if(e.target.checked){if(!confirm("Désactive Audio Loopback sur le Yamaha. Utilise de préférence un casque sur la sortie audio pour éviter le double son. Activer le retour traité ?"))return;stopPlayer();}listen(e.target.checked);}}/>Écouter le son traité</label>
- <p className="rec-caption">Le son avec les FX est enregistré. Gain initial −9 dB. Durée max. 3 min.</p></section>
+ <button className={"rec-primary "+(recording?"recording":"")} disabled={busy||sampleBusy||mode==="starting"||mode==="stopping"} onClick={()=>recording?requestStop():void start()}>{mode==="recording"?"■ Arrêter":mode==="stopping"?"Sauvegarde…":mode==="starting"?"Démarrage…":connected?"● Enregistrer":"Connecter le piano"}</button>
+ <label className="rec-monitor"><input type="checkbox" checked={monitor} disabled={!connected||busy||sampleBusy} onChange={e=>{if(e.target.checked){if(!confirm("Désactive Audio Loopback sur le Yamaha. Utilise de préférence un casque sur la sortie audio pour éviter le double son. Activer le retour traité ?"))return;stopPlayer();}listen(e.target.checked);}}/>Écouter le son traité</label>
+ <p className="rec-caption">Piano + FX + rythme enregistrés ensemble. Durée max. 3 min.</p></section>
  <section className="rec-fx"><div className="section-head"><h2>Effets en direct</h2><button onClick={reset}>Naturel</button></div>
  <div className="rec-eq"><h3>Égaliseur</h3>{slider("bass","Graves"," dB")}{slider("mid","Médiums"," dB")}{slider("treble","Aigus"," dB")}</div>
  <div className="rec-fx-grid">{slider("felt","Feutré"," %")}{slider("reverb","Reverb"," %")}{slider("delay","Delay"," %")}{slider("width","Stéréo"," %")}{slider("ceiling","Limiteur"," dB")}</div></section>
+ <DrumPad rack={connected?rack.current:null} context={connected?ctx.current:null} recording={recording} locked={busy||mode==="starting"||mode==="stopping"} onNotice={notice} onSampleBusy={setSampleBusy} onSilence={()=>{listen(false);stopPlayer();}}/>
  <p role="status" className="voice-status">{status}</p>
  {takes.length>0&&<section className="rec-takes"><h2>Mes prises</h2>{takes.map(t=><article key={t.id}><div><strong>{title(t)}</strong><small>{clock(t.frames/t.rate)} · WAV 24 bits{t.status!=="ready"?" · partielle":""}</small></div><button disabled={locked} aria-label={"Écouter "+title(t)} onClick={()=>void file(t,true)}>▶</button><button disabled={locked} aria-label={"Exporter "+title(t)} onClick={()=>void file(t,false)}>WAV</button><button disabled={locked} aria-label={"Supprimer "+title(t)} onClick={()=>void remove(t)}>×</button></article>)}{player&&<audio key={player.id} ref={playerRef} controls autoPlay src={player.url}/>}</section>}
  </>}
