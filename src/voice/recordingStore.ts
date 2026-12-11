@@ -1,11 +1,11 @@
 import {openDB,type DBSchema} from "idb";
-export type Recording={id:string;created:number;rate:number;frames:number;chunks:number;status:"recording"|"ready"|"interrupted";source:string};
+export type Recording={id:string;created:number;rate:number;frames:number;chunks:number;status:"recording"|"ready"|"interrupted";source:string;name?:string;parentId?:string};
 type Chunk={id:string;index:number;frames:number;channels:Float32Array[]};
 interface Schema extends DBSchema {takes:{key:string;value:Recording};chunks:{key:[string,number];value:Chunk;indexes:{byTake:string}}}
 let db:ReturnType<typeof openDB<Schema>>|undefined;
 const database=()=>db??=openDB<Schema>("pianow-recorder-v1",1,{upgrade(d){d.createObjectStore("takes",{keyPath:"id"});d.createObjectStore("chunks",{keyPath:["id","index"]}).createIndex("byTake","id");}});
-export async function beginRecording(rate:number,source:string):Promise<Recording>{
- const take:Recording={id:crypto.randomUUID(),created:Date.now(),rate,frames:0,chunks:0,status:"recording",source};await (await database()).put("takes",take);return take;
+export async function beginRecording(rate:number,source:string,extra:Pick<Recording,"name"|"parentId">={}):Promise<Recording>{
+ const take:Recording={id:crypto.randomUUID(),created:Date.now(),rate,frames:0,chunks:0,status:"recording",source,...extra};await (await database()).put("takes",take);return take;
 }
 export async function appendRecording(t:Recording,channels:Float32Array[]){
  const frames=channels[0]?.length||0;
@@ -30,4 +30,19 @@ export async function recordingWav(t:Recording){
  const d=await database(),tx=d.transaction("chunks"),parts:BlobPart[]=[header24(t.frames,t.rate)];let cursor=await tx.store.index("byTake").openCursor(t.id),frames=0,index=0;
  while(cursor){const c=cursor.value;if(c.index!==index++)throw Error("Bloc audio manquant.");parts.push(pcm24(c.channels));frames+=c.frames;cursor=await cursor.continue();}
  await tx.done;if(frames!==t.frames)throw Error("Prise audio incomplète.");return new Blob(parts,{type:"audio/wav"});
+}
+
+export async function renameRecording(id:string,name:string){const d=await database(),tx=d.transaction("takes","readwrite"),take=await tx.store.get(id);if(!take)throw Error("Prise introuvable.");await tx.store.put({...take,name:name.trim().slice(0,100)||undefined});await tx.done;}
+export async function recoverRecordings(){
+ const recover=async()=>{const d=await database(),tx=d.transaction("takes","readwrite");for(const t of await tx.store.getAll()){if(t.status==="recording"){if(!t.frames)await tx.store.delete(t.id);else await tx.store.put({...t,status:"interrupted"});}}await tx.done;};
+ // Never reclassify another active tab's recording.
+ if(navigator.locks)await navigator.locks.request("mypianow-capture",{ifAvailable:true},async lock=>{if(lock)await recover();});
+}
+export async function recordingChunks(t:Recording){const d=await database(),tx=d.transaction("chunks"),chunks:Float32Array[][]=[];let cursor=await tx.store.index("byTake").openCursor(t.id),frames=0;
+ while(cursor){const c=cursor.value;if(c.index!==chunks.length||c.channels.length!==2||c.channels.some(v=>v.length!==c.frames))throw Error("Bloc audio manquant ou invalide.");chunks.push(c.channels);frames+=c.frames;cursor=await cursor.continue();}
+ await tx.done;if(frames!==t.frames)throw Error("Prise audio incomplète.");return chunks;
+}
+export async function checkStorage(rate:number,seconds:number){
+ if(!navigator.storage?.estimate)return;
+ const e=await navigator.storage.estimate();if(typeof e.quota==="number"&&typeof e.usage==="number"&&e.quota-e.usage<rate*seconds*8+8*1024*1024)throw Error("Espace local insuffisant pour cette prise. Exporte tes créations et libère de la place.");
 }
