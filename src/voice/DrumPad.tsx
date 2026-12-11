@@ -23,7 +23,7 @@ export default function DrumPad({rack,context,recording,locked,onNotice,onSample
   if(!own.current||own.current.state==="closed")own.current=new AudioContext({latencyHint:"interactive"});const ctx=own.current;if(ctx.state!=="running")await ctx.resume();if(ctx.state!=="running")throw Error("Audio suspendu.");return {ctx,out:ctx.destination};
  }
  async function ensure(allowPrompt=true){
-  if(engine.current)return engine.current;
+  if(engine.current){if(rack&&context&&!safe.current)await audio(allowPrompt);return engine.current;}
   const gen=generation.current,{ctx,out}=await audio(allowPrompt);if(!alive.current||gen!==generation.current||document.hidden)throw Error("Sortie audio modifiée.");
   const e=new DrumEngine(ctx,out,()=>p.current);for(const s of assets.current)e.setSample(s);e.onHit=(slot,at,volume)=>callbacks.current.onHit?.(slot,at,volume);e.onStep=v=>{if(alive.current)setStep(v);};e.onStop=()=>{if(alive.current){setPlaying(false);setLearn(false);}};engine.current=e;attached.current=rack;return e;
  }
