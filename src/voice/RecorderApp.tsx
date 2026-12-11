@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import {LiveRack,cleanFx,neutral,limits} from "./liveRack";
 import type {LiveFx} from "./liveRack";
-import {listLoopDevices,revealLoopDevices,openLoopUsb,audioError} from "./looperUsb";
+import {listLoopDevices,revealLoopDevices,audioError} from "./looperUsb";
+import {instrumentInputs,chooseInstrumentInput,openInstrumentInput,isInstrumentInput,readPedal,storePedal} from "./instrumentProfile";
 import {captureLock} from "../engine/audio/devices";
 import {beginRecording,appendRecording,endRecording,recordings,recordingWav,deleteRecording} from "./recordingStore";
 import type {Recording} from "./recordingStore";
@@ -26,22 +27,23 @@ function db(value:number){return value>.001?(20*Math.log10(value)).toFixed(1)+" 
 function title(t:Recording){return new Date(t.created).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});}
 export default function RecorderApp(){
  const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0),[rawPeak,setRawPeak]=useState(0),[reduction,setReduction]=useState(0),[sampleBusy,setSampleBusy]=useState(false);
- const [view,setView]=useState<View>("play"),[editId,setEditId]=useState(""),[selectedFx,setSelectedFx]=useState(2),[drumPlaying,setDrumPlaying]=useState(false),[midiInputs,setMidiInputs]=useState<MIDIInput[]>([]),[midiOutputs,setMidiOutputs]=useState<MIDIOutput[]>([]),[midiIn,setMidiIn]=useState(""),[midiOut,setMidiOut]=useState(""),[thru,setThru]=useState(false),[voice,setVoice]=useState<VoiceChoice>("cfx"),[rendering,setRendering]=useState(false),[trace,setTrace]=useState<{at:number;pitch:number;velocity:number}[]>([]);
+ const [view,setView]=useState<View>("play"),[editId,setEditId]=useState(""),[selectedFx,setSelectedFx]=useState(2),[drumPlaying,setDrumPlaying]=useState(false),[midiInputs,setMidiInputs]=useState<MIDIInput[]>([]),[midiOutputs,setMidiOutputs]=useState<MIDIOutput[]>([]),[midiIn,setMidiIn]=useState(""),[midiOut,setMidiOut]=useState(""),[thru,setThru]=useState(false),[voice,setVoice]=useState<VoiceChoice>("native"),[pedalCC,setPedalCC]=useState(66),[learning,setLearning]=useState(false),[rendering,setRendering]=useState(false),[trace,setTrace]=useState<{at:number;pitch:number;velocity:number}[]>([]);
  const [devices,setDevices]=useState<MediaDeviceInfo[]>([]),[device,setDevice]=useState(""),[outputs,setOutputs]=useState<MediaDeviceInfo[]>([]),[sink,setSink]=useState(""),[permission,setPermission]=useState(false),[monitor,setMonitor]=useState(false),[takes,setTakes]=useState<Recording[]>([]),[player,setPlayer]=useState<{id:string;url:string}|null>(null);
  const ctx=useRef<AudioContext|null>(null),rack=useRef<LiveRack|null>(null),input=useRef<MediaStreamAudioSourceNode|null>(null),stream=useRef<MediaStream|null>(null),release=useRef<(()=>void)|null>(null),session=useRef<Session|null>(null),values=useRef(fx),state=useRef<Mode>("idle"),alive=useRef(true),operation=useRef(false),playerRef=useRef<HTMLAudioElement|null>(null),urlRef=useRef(""),epoch=useRef(0),chosen=useRef(""),monitoring=useRef(false),takeStart=useRef(0),meter=useRef(new Float32Array(2048)),rawHold=useRef({peak:0,time:0}),dropAfter=useRef(false);
- const midiAccess=useRef<MIDIAccess|null>(null),midiInput=useRef<MIDIInput|null>(null),midiOutput=useRef<MIDIOutput|null>(null),thruRef=useRef(false),voiceRef=useRef<VoiceChoice>("cfx"),fxIndex=useRef(2),pedal=useRef<PedalControl|null>(null),renderStop=useRef<(()=>void)|null>(null),renderActive=useRef(false),resumeThru=useRef(false),traceRef=useRef<{at:number;pitch:number;velocity:number}[]>([]),fxMemory=useRef(new Map<number,number[]>());
+ const midiAccess=useRef<MIDIAccess|null>(null),midiInput=useRef<MIDIInput|null>(null),midiOutput=useRef<MIDIOutput|null>(null),thruRef=useRef(false),voiceRef=useRef<VoiceChoice>("native"),pedalCCRef=useRef(66),learnPedal=useRef(false),fxIndex=useRef(2),pedal=useRef<PedalControl|null>(null),renderStop=useRef<(()=>void)|null>(null),renderActive=useRef(false),resumeThru=useRef(false),traceRef=useRef<{at:number;pitch:number;velocity:number}[]>([]),fxMemory=useRef(new Map<number,number[]>());
  function selectFx(i:number){fxIndex.current=(i+carousel.length)%carousel.length;setSelectedFx(fxIndex.current);}
  function toggleSelected(){const i=fxIndex.current,e=carousel[i],base=neutral(),current=values.current;const active=e.keys.some(k=>Math.abs(current[k]-base[k])>.01);if(active)fxMemory.current.set(i,e.keys.map(k=>current[k]));const target=fxMemory.current.get(i)||e.target;const next={...current};e.keys.forEach((k,j)=>{next[k]=active?base[k]:target[j];});applyFx(next,active?.8:.35);}
  if(!pedal.current)pedal.current=new PedalControl(()=>selectFx(fxIndex.current+1),()=>{if(!renderActive.current)toggleSelected();});
  function midiMessage(e:MIDIMessageEvent){const data=Array.from(e.data||[]),[s,p,v]=data,kind=s&240;if(data.length<2||s<128||s>=240||![128,144,176,192,224].includes(kind))return;if(renderActive.current)return;
-  if(kind===176&&p===66&&thruRef.current){pedal.current?.handle(v);return;}
+  if(learnPedal.current&&kind===176&&p<120&&v>=64){learnPedal.current=false;setLearning(false);pedalCCRef.current=p;setPedalCC(p);pedal.current?.reset();if(midiInput.current)storePedal(midiInput.current.id,p);notice("Pédale détectée : CC"+p+". Relâche-la avant d’activer le retour MIDI.");return;}
+  if(kind===176&&p===pedalCCRef.current&&thruRef.current){pedal.current?.handle(v);return;}
   if(kind===176&&p>=120)return;
   if(thruRef.current){try{midiOutput.current?.send(data);}catch{disableThru();notice("Retour MIDI interrompu. Rétablis Local Control ON.");}}
   const take=session.current,a=ctx.current,at=a?.currentTime||0;
   if(take&&take.started&&!take.finishing&&!take.render){take.events.push({at:Math.max(0,at-take.origin),data});}
   if(kind===144&&v>0){traceRef.current=[...traceRef.current.filter(n=>at-n.at<12).slice(-80),{at,pitch:p,velocity:v}];setTrace(traceRef.current);}
  }
- function disableThru(){pedal.current?.reset();if(thruRef.current)pianoPanic(midiOutput.current);thruRef.current=false;setThru(false);}
+ function disableThru(){learnPedal.current=false;setLearning(false);pedal.current?.reset();if(thruRef.current)pianoPanic(midiOutput.current);thruRef.current=false;setThru(false);}
  async function midiConnect(){
   try{if(!navigator.requestMIDIAccess)throw Error("Web MIDI indisponible dans ce navigateur.");const access=await navigator.requestMIDIAccess({sysex:false});if(!alive.current)return;midiAccess.current=access;
    const refreshPorts=()=>{const ins=Array.from(access.inputs.values()).filter(p=>p.state==="connected"),outs=Array.from(access.outputs.values()).filter(p=>p.state==="connected");setMidiInputs(ins);setMidiOutputs(outs);
@@ -52,9 +54,9 @@ export default function RecorderApp(){
    if(ins.length===1)await chooseMidiInput(ins[0].id);if(outs.length===1)await chooseMidiOutput(outs[0].id);notice(ins.length?"MIDI détecté. Sélectionne les ports si nécessaire.":"Aucun piano MIDI détecté.");
   }catch(e){notice(audioError(e));}
  }
- async function chooseMidiInput(id:string){disableThru();const old=midiInput.current;if(old)old.onmidimessage=null;midiInput.current=null;setMidiIn("");try{const p=midiAccess.current?.inputs.get(id);if(!p)return;await p.open();midiInput.current=p;p.onmidimessage=midiMessage;setMidiIn(id);}catch(e){notice(audioError(e));}}
+ async function chooseMidiInput(id:string){disableThru();const old=midiInput.current;if(old)old.onmidimessage=null;midiInput.current=null;setMidiIn("");try{const p=midiAccess.current?.inputs.get(id);if(!p)return;await p.open();midiInput.current=p;pedalCCRef.current=readPedal(id);setPedalCC(pedalCCRef.current);p.onmidimessage=midiMessage;setMidiIn(id);}catch(e){notice(audioError(e));}}
  async function chooseMidiOutput(id:string){disableThru();midiOutput.current=null;setMidiOut("");try{const p=midiAccess.current?.outputs.get(id);if(!p)return;await p.open();midiOutput.current=p;setMidiOut(id);}catch(e){notice(audioError(e));}}
- function enableThru(on:boolean){if(!on){disableThru();notice("Retour MIDI arrêté. Rétablis Local Control ON sur le piano.");return;}const out=midiOutput.current;if(!midiInput.current||!out){notice("Connecte les deux ports MIDI.");return;}if(!confirm("Vérifie sur le Yamaha : Local Control OFF et Audio Loopback OFF. Le MIDI est renvoyé vers le piano, sauf la pédale centrale. Continuer ?"))return;try{selectPianoVoice(out,voiceRef.current,[0]);thruRef.current=true;setThru(true);notice("Pédale centrale active : court = suivant, long = FX.");}catch(e){notice(audioError(e));}}
+ function enableThru(on:boolean){if(!on){disableThru();notice("Retour MIDI arrêté. Rétablis Local Control ON sur le piano.");return;}const out=midiOutput.current;if(!midiInput.current||!out){notice("Connecte les deux ports MIDI.");return;}if(!confirm("Vérifie sur ton instrument : Local Control OFF et retour audio vers USB désactivé (Audio Loopback OFF, si disponible). La pédale CC"+pedalCCRef.current+" sera réservée aux effets et ne commandera plus sa fonction musicale habituelle. Continuer ?"))return;try{selectPianoVoice(out,voiceRef.current,[0]);thruRef.current=true;setThru(true);notice("Pédale centrale active : court = suivant, long = FX.");}catch(e){notice(audioError(e));}}
  function drumHit(slot:number,at:number,volume:number){const s=session.current;if(s?.started&&!s.finishing&&!s.render)s.score.drums.push({id:crypto.randomUUID(),at:Math.max(0,at-s.origin),slot,volume});}
  function change(m:Mode){state.current=m;if(alive.current)setMode(m);}
  function notice(s:string){if(alive.current)setStatus(s);}
@@ -66,18 +68,18 @@ export default function RecorderApp(){
   if(alive.current){setConnected(false);setPeak(0);setRawPeak(0);setReduction(0);rawHold.current={peak:0,time:0};}
  }
  async function ready(){if(!ctx.current||ctx.current.state==="closed")ctx.current=new AudioContext({latencyHint:"interactive"});const a=ctx.current;if(a.state!=="running")await a.resume();if(a.state!=="running")throw Error("Moteur audio suspendu.");return a;}
- function found(result:Awaited<ReturnType<typeof listLoopDevices>>){setDevices(result.usb);setOutputs(result.outputs);setPermission(!result.usb.length);const d=result.usb.find(x=>x.deviceId===chosen.current)||result.usb[0];chosen.current=d?.deviceId||"";setDevice(chosen.current);return d;}
+ function found(result:Awaited<ReturnType<typeof listLoopDevices>>){const inputs=instrumentInputs(result);setDevices(inputs);setOutputs(result.outputs);setPermission(!inputs.length);const d=chooseInstrumentInput(result,chosen.current);chosen.current=d?.deviceId||"";setDevice(chosen.current);return d;}
  async function discover(authorize=false){
   if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);try{
-   const result=authorize?await revealLoopDevices():await listLoopDevices();const d=found(result);notice(d?"Piano USB détecté.":"Autorise l’accès audio pour identifier le piano.");
+   const result=authorize?await revealLoopDevices():await listLoopDevices();const d=found(result);notice(d?"Entrée audio détectée.":result.inputs.some(x=>x.label)?"Sélectionne manuellement l’entrée audio de ton instrument.":"Autorise l’accès audio pour identifier les entrées.");
   }catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
  function openSettings(){setSettings(true);if(!rack.current&&!operation.current)void discover();}
  async function connect(){
   if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);const e=++epoch.current;
   try{
-   stopPlayer();const a=await ready(),d=found(await listLoopDevices());if(!d){notice("Autorise l’accès audio, puis reconnecte le piano.");return;}
-   closeGraph();release.current=await captureLock();const usb=await openLoopUsb(d);stream.current=usb.stream;
+   stopPlayer();const a=await ready(),d=found(await listLoopDevices());if(!d){notice("Choisis une entrée audio identifiée ou autorise l’accès audio.");return;}if(!isInstrumentInput(d)&&!["default","communications"].includes(d.deviceId)&&!confirm("Entrée sélectionnée : "+d.label+". Vérifie qu’elle reçoit le signal de ton piano. Aucun autre micro ne sera utilisé. Continuer ?"))return;
+   closeGraph();release.current=await captureLock();const usb=await openInstrumentInput(d);stream.current=usb.stream;
    if(e!==epoch.current||!alive.current)throw Error("Connexion annulée.");
    if(!a.audioWorklet)throw Error("AudioWorklet indisponible : utilise Chrome.");
    await a.audioWorklet.addModule(import.meta.env.BASE_URL+"piano-record-v2.worklet.js");
@@ -87,7 +89,7 @@ export default function RecorderApp(){
    r.output.onprocessorerror=()=>{if(rack.current===r)interrupt("Moteur audio interrompu.");};
    usb.track.addEventListener("ended",()=>{if(stream.current===usb.stream)interrupt("Piano USB déconnecté.");});
    usb.track.addEventListener("mute",()=>{if(stream.current===usb.stream&&session.current)interrupt("Entrée USB interrompue.");});
-   setConnected(true);setPermission(false);setOutputs((await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==="audiooutput"));notice("Piano USB connecté. Son réel, sans synthèse.");
+   setConnected(true);setPermission(false);setOutputs((await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==="audiooutput"));notice("Entrée audio connectée : "+usb.track.label+". Son réel, sans synthèse.");
   }catch(e){closeGraph();notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
  async function route(id:string){if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);listen(false);try{const a=await ready() as AudioContext&{setSinkId?:(s:string)=>Promise<void>};if(!a.setSinkId)throw Error("Android gère la sortie audio dans les réglages système.");await a.setSinkId(id);setSink(id);}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);}}
@@ -124,7 +126,7 @@ export default function RecorderApp(){
    session.current={meta,queue:Promise.resolve(),pending:0,started:false,finishing:false,fault:"",last:performance.now(),requested:0,frames:0,score:createScore(values.current,kit.samples,!!midiInput.current),events:[],render,origin:0};r.output.port.postMessage({type:"start",id:meta.id});notice("Démarrage…");
   }catch(e){renderActive.current=false;resumeThru.current=false;setRendering(false);change("idle");notice(audioError(e));}finally{operation.current=false;}
  }
- function renderEdited(score:Score){if(!midiOutput.current||!rack.current||!score.midiComplete||score.duration>178){notice("Rendu : connexion audio et MIDI requise, durée maximale 178 s.");return;}if(!confirm("Le Yamaha va rejouer la version retouchée en temps réel. Audio Loopback OFF, Local Control OFF, et voix choisie dans Configuration. Ne joue pas pendant le rendu. L’original restera intact."))return;void start(structuredClone(score));}
+ function renderEdited(score:Score){if(!midiOutput.current||!rack.current||!score.midiComplete||score.duration>178){notice("Rendu : connexion audio et MIDI requise, durée maximale 178 s.");return;}if(!confirm("Ton piano va rejouer la version retouchée en temps réel. Retour audio vers USB désactivé, Local Control OFF et timbre choisi dans Configuration. Ne joue pas pendant le rendu. L’original restera intact."))return;void start(structuredClone(score));}
  async function file(t:Recording,play:boolean,format:"wav"|"mp3"="wav"){
   if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);try{listen(false);stopPlayer();const blob=await recordingWav(t);if(!alive.current)return;if(play){const url=URL.createObjectURL(blob);urlRef.current=url;setPlayer({id:t.id,url});notice("Écoute de la prise enregistrée.");}else {const name="Pianow-"+new Date(t.created).toISOString().replace(/[:.]/g,"-");if(format==="mp3"){notice("Encodage MP3…");const a=new OfflineAudioContext(2,1,t.rate),b=await a.decodeAudioData(await blob.arrayBuffer());const mp3=await encodeMp3({rate:b.sampleRate,channels:Array.from({length:Math.min(2,b.numberOfChannels)},(_,i)=>b.getChannelData(i))});download(mp3,name+".mp3");notice("MP3 exporté.");}else download(blob,name+".wav");}}catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
@@ -154,7 +156,7 @@ export default function RecorderApp(){
  <header><div><h1>Pianow <i>•°</i></h1><p>Enregistreur audio USB {midiIn?"· MIDI":""}</p></div><button className="gear" aria-label="Configuration USB" aria-expanded={settings} disabled={locked} onClick={()=>settings?setSettings(false):openSettings()}>⚙</button></header>
  {settings?<section className="voice-settings mobile-config"><div className="section-head"><h2>Mon piano</h2><button onClick={()=>setSettings(false)}>Fermer</button></div>
  <button className="usb-connect" disabled={locked} onClick={()=>void connect()}>{busy?"Connexion…":connected?"Reconnecter le piano":"Connecter audio USB"}</button>
- {devices.length>1&&<select aria-label="Entrée audio USB" disabled={locked} value={device} onChange={e=>{closeGraph();chosen.current=e.target.value;setDevice(chosen.current);}}>{devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}</select>}
+ {devices.length>0&&<label>Entrée audio du piano<select aria-label="Entrée audio USB" disabled={locked} value={device} onChange={e=>{closeGraph();chosen.current=e.target.value;setDevice(chosen.current);}}><option value="">Choisir une entrée</option>{devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label}{isInstrumentInput(d)?" · instrument/interface":""}</option>)}</select></label>}
  {permission&&<button disabled={locked} onClick={()=>void discover(true)}>Autoriser l’accès audio</button>}
  {!connected&&<button disabled={locked} onClick={()=>void discover()}>Détecter le piano USB</button>}
  <p role="status">{status}</p>
@@ -162,10 +164,11 @@ export default function RecorderApp(){
  <h3>MIDI</h3><button disabled={locked} onClick={()=>void midiConnect()}>Détecter MIDI</button>
  <label>Entrée MIDI<select aria-label="Entrée MIDI" value={midiIn} onChange={e=>void chooseMidiInput(e.target.value)}><option value="">Aucune</option>{midiInputs.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label>
  <label>Sortie MIDI<select aria-label="Sortie MIDI" value={midiOut} onChange={e=>void chooseMidiOutput(e.target.value)}><option value="">Aucune</option>{midiOutputs.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label>
- <label>Voix Yamaha<select aria-label="Voix Yamaha" value={voice} onChange={e=>{disableThru();voiceRef.current=e.target.value as VoiceChoice;setVoice(voiceRef.current);}}><option value="cfx">CFX Grand</option><option value="bosendorfer">Bösendorfer</option><option value="pop">Pop Grand</option></select></label>
+ <label>Timbre de l’instrument<select aria-label="Voix Yamaha" value={voice} onChange={e=>{disableThru();voiceRef.current=e.target.value as VoiceChoice;setVoice(voiceRef.current);}}><option value="native">Timbre choisi sur le piano (toutes marques)</option><option value="cfx">Yamaha CLP · CFX Grand</option><option value="bosendorfer">Yamaha CLP · Bösendorfer</option><option value="pop">Yamaha CLP · Pop Grand</option></select></label>
  <label className="rec-monitor"><input type="checkbox" checked={thru} disabled={!midiIn||!midiOut||!connected} onChange={e=>enableThru(e.target.checked)}/>Retour MIDI · pédale centrale</label>
- <p>Pour cette fonction : Local Control OFF, Audio Loopback OFF, canal MIDI 1. Sans retour MIDI, garde Local Control ON.</p>
- <button className="config-done" disabled={!connected||busy} onClick={()=>{setSettings(false);setView("play");}}>Prêt à jouer</button>
+ <button disabled={locked||!midiIn||thru} aria-pressed={learning} onClick={()=>{learnPedal.current=!learnPedal.current;setLearning(learnPedal.current);if(learnPedal.current)notice("Appuie sur la pédale à attribuer aux effets.");}}> {learning?"Annuler l’apprentissage":"Apprendre une pédale · CC"+pedalCC}</button>
+ <p>Pour le retour MIDI : Local Control OFF, Audio Loopback OFF si disponible, canal MIDI compatible. Sans retour MIDI, garde Local Control ON. La pédale attribuée ne conserve pas sa fonction musicale habituelle.</p>
+ <button className="config-done" disabled={!connected||busy} onClick={()=>{learnPedal.current=false;setLearning(false);setSettings(false);setView("play");}}>Prêt à jouer</button>
  </section>:null}
  <div className="pianow-view" hidden={settings||view!=="play"}>
  <section className="record-panel"><div className="record-top"><span className={connected?"connection-dot on":"connection-dot"}/><span>{connected?"USB connecté":"Piano non connecté"}</span><span className="rec-spacer"/><span>{ctx.current?.sampleRate?Math.round(ctx.current.sampleRate/1000*10)/10+" kHz":""}</span></div>
