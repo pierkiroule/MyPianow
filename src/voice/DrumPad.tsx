@@ -4,12 +4,13 @@ import type {DrumPattern,DrumSample} from "./drumEngine";
 import {capturePad,phoneMicrophones} from "./drumCapture";
 import type {LiveRack} from "./liveRack";
 type RhythmRequest={seq:number;action:"keep"|"on"|"off"};
-type Props={morphoRequest?:RhythmRequest|null;rack:LiveRack|null;context:AudioContext|null;recording:boolean;locked:boolean;onNotice:(s:string)=>void;onSampleBusy:(v:boolean)=>void;onSilence:()=>void;onHit?:(slot:number,at:number,volume:number)=>void;suspended?:boolean;onPlaying?:(v:boolean)=>void};
-export default function DrumPad({rack,context,recording,locked,onNotice,onSampleBusy,onSilence,onHit,suspended,onPlaying,morphoRequest}:Props){
+type Props={morphoRequest?:RhythmRequest|null;rack:LiveRack|null;context:AudioContext|null;recording:boolean;locked:boolean;onNotice:(s:string)=>void;onSampleBusy:(v:boolean)=>void;onSilence:()=>void;onHit?:(slot:number,at:number,volume:number)=>void;suspended?:boolean;onPlaying?:(v:boolean)=>void;audioSafe?:boolean;onAuthorizeAudio?:()=>boolean};
+export default function DrumPad({rack,context,recording,locked,onNotice,onSampleBusy,onSilence,onHit,suspended,onPlaying,morphoRequest,audioSafe,onAuthorizeAudio}:Props){
  const [mode,setMode]=useState<"pads"|"sequence">("pads"),[pattern,setPattern]=useState(freshPattern),[samples,setSamples]=useState<DrumSample[]>([]),[loaded,setLoaded]=useState(false),[playing,setPlaying]=useState(false),[step,setStep]=useState(-1),[selected,setSelected]=useState(0),[edit,setEdit]=useState(false),[capture,setCapture]=useState<""|"opening"|"recording">(""),[busy,setBusy]=useState(false),[learn,setLearn]=useState(false),[micList,setMicList]=useState<MediaDeviceInfo[]>([]),[mic,setMic]=useState(""),[slots,setSlots]=useState<string[]>([]),[slot,setSlot]=useState("Pattern 1");
  const p=useRef(pattern),assets=useRef<DrumSample[]>([]),engine=useRef<DrumEngine|null>(null),own=useRef<AudioContext|null>(null),pending=useRef<Promise<void>>(Promise.resolve()),abort=useRef<AbortController|null>(null),alive=useRef(true),preparing=useRef(false),safe=useRef(false),generation=useRef(0),attached=useRef<LiveRack|null>(null),lastMorpho=useRef(0),rhythmToken=useRef(0),[prepared,setPrepared]=useState(false);
  const callbacks=useRef({onHit,onPlaying});callbacks.current={onHit,onPlaying};
  useEffect(()=>{if(suspended)engine.current?.stop();},[suspended]);
+ useEffect(()=>{if(rack&&!audioSafe){engine.current?.stop();safe.current=false;setPrepared(false);++rhythmToken.current;}},[rack,audioSafe]);
  useEffect(()=>{callbacks.current.onPlaying?.(playing);},[playing]);
  const note=(s:string)=>{if(alive.current)onNotice(s);};
  useEffect(()=>{alive.current=true;void restoreDrums().then(v=>{if(!alive.current)return;p.current=v.pattern;assets.current=v.samples;setPattern(v.pattern);setSamples(v.samples);}).catch(e=>note(String(e))).finally(()=>{if(alive.current)setLoaded(true);});void savedPatterns().then(v=>{if(alive.current)setSlots(v);}).catch(()=>{});return()=>{alive.current=false;++generation.current;abort.current?.abort();engine.current?.dispose();engine.current=null;void own.current?.close();own.current=null;};},[]);
@@ -19,11 +20,11 @@ export default function DrumPad({rack,context,recording,locked,onNotice,onSample
  function track(i:number,patch:Partial<DrumPattern["tracks"][number]>){change({...p.current,tracks:p.current.tracks.map((t,j)=>i===j?{...t,...patch}:t)});}
  function toggleStep(i:number,j:number){track(i,{steps:p.current.tracks[i].steps.map((v,k)=>k===j?!v:v)});}
  async function audio(allowPrompt=true){
-  if(rack&&context){if(!safe.current){if(!allowPrompt)throw Error("Prépare le rythme dans le Labo avant de lancer un Morpho rythmique.");if(!confirm("Vérifie que le retour audio vers USB est désactivé sur le piano (Audio Loopback OFF si disponible). Continuer ?"))throw Error("Lecture annulée.");safe.current=true;setPrepared(true);}if(context.state!=="running")await context.resume();if(context.state!=="running")throw Error("Audio suspendu.");return {ctx:context,out:rack.drumInput};}
+  if(rack&&context){if(!safe.current||!audioSafe){if(!audioSafe&&(!allowPrompt||!onAuthorizeAudio?.()))throw Error("Retour audio non autorisé : désactive Audio Loopback.");safe.current=true;setPrepared(true);}rack.drumAudition(true);if(context.state!=="running")await context.resume();if(context.state!=="running")throw Error("Audio suspendu.");return {ctx:context,out:rack.drumInput};}
   if(!own.current||own.current.state==="closed")own.current=new AudioContext({latencyHint:"interactive"});const ctx=own.current;if(ctx.state!=="running")await ctx.resume();if(ctx.state!=="running")throw Error("Audio suspendu.");return {ctx,out:ctx.destination};
  }
  async function ensure(allowPrompt=true){
-  if(engine.current){if(rack&&context&&!safe.current)await audio(allowPrompt);return engine.current;}
+  if(engine.current){if(rack&&context)await audio(allowPrompt);return engine.current;}
   const gen=generation.current,{ctx,out}=await audio(allowPrompt);if(!alive.current||gen!==generation.current||document.hidden)throw Error("Sortie audio modifiée.");
   const e=new DrumEngine(ctx,out,()=>p.current);for(const s of assets.current)e.setSample(s);e.onHit=(slot,at,volume)=>callbacks.current.onHit?.(slot,at,volume);e.onStep=v=>{if(alive.current)setStep(v);};e.onStop=()=>{if(alive.current){setPlaying(false);setLearn(false);}};engine.current=e;attached.current=rack;return e;
  }
@@ -37,7 +38,7 @@ export default function DrumPad({rack,context,recording,locked,onNotice,onSample
   const token=++rhythmToken.current;
   if(morphoRequest.action==="off"){engine.current?.stop();return;}
   if(morphoRequest.action!=="on"||playing)return;
-  if(!loaded||busy||locked||suspended||!rack||!safe.current||preparing.current){note("Rythme non lancé : prépare-le dans le Labo avec le piano connecté.");return;}
+  if(!loaded||busy||locked||suspended||!rack||!audioSafe||preparing.current){note("Rythme non lancé : prépare-le dans le Labo avec le piano connecté.");return;}
   if(!p.current.tracks.some(t=>!t.muted&&t.steps.some(Boolean))){note("Rythme non lancé : ajoute des pas au séquenceur.");return;}
   preparing.current=true;void ensure(false).then(e=>{if(token===rhythmToken.current&&alive.current&&!document.hidden){e.start();setPlaying(true);}}).catch(e=>note(String(e))).finally(()=>{preparing.current=false;});
  },[morphoRequest]);
