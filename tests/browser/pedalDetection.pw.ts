@@ -15,9 +15,9 @@ test("detect and learn pedal with MIDI input only, preserve Local Control and la
  await send([176,66,0]);await expect(page.getByLabel("Diagnostic pédale MIDI")).toContainText("Pédale relâchée");await expect(page.getByLabel("Pilotage Morpho · pédale centrale",{exact:true})).toBeChecked();
  await page.getByRole("button",{name:"Fermer",exact:true}).click();
  await send([176,66,127]);await page.waitForTimeout(100);await send([176,66,0]);
- await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
+ await expect(page.locator(".morpho-mode")).toHaveText("Mode Impro");await expect(page.locator(".morpho-bubble.focus")).toContainText("Intime");
  await send([176,66,127]);await expect(page.locator(".morpho-mode")).toHaveText("Défilement…");
- await expect(page.locator(".morpho-bubble.focus")).toContainText("Intime");await send([176,66,0]);
+ await expect(page.locator(".morpho-bubble.focus")).toContainText("Rêverie");await send([176,66,0]);
  await expect(page.locator(".morpho-bubble.focus")).toContainText("En cours");
- await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
+ await expect(page.locator(".morpho-mode")).toHaveText("Mode Impro");
 });
