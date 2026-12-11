@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Pianow •° — Studio mains libres",
+  "name": "Pianow •° — Improviser, retoucher, créer",
   "short_name": "Pianow",
-  "description": "Studio piano local à commande vocale personnalisable.",
+  "description": "Enregistreur créatif pour pianos numériques MIDI et audio, utilisable hors ligne.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
