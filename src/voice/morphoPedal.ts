@@ -8,7 +8,7 @@ export class MorphoPedal{
  constructor(private cb:Callbacks){}
  private clearTimers(){clearTimeout(this.hold);clearInterval(this.scroll);clearTimeout(this.idle);clearTimeout(this.maxHold);this.cb.onScan?.(false);}
  private arm(){this.armed=true;this.lastTap=-Infinity;this.cb.onMode(true);this.wait();}
- private wait(){clearTimeout(this.idle);this.idle=setTimeout(()=>this.cancel(),7000);}
+ private wait(){clearTimeout(this.idle);this.idle=setTimeout(()=>this.cancel(),10000);}
  // Keep swallowing a command pedal's release even when the UI cancels mid-hold.
  cancel(){this.clearTimers();this.lastTap=-Infinity;this.lastChannel=-1;this.eligible=false;if(this.armed){this.armed=false;this.cb.onMode(false);}if(!this.commandDown){this.down=false;this.channel=-1;}}
  reset(){this.cancel();this.commandDown=false;this.down=false;this.long=false;this.channel=-1;}
@@ -21,7 +21,7 @@ export class MorphoPedal{
   if(this.armed&&pressed){this.commandDown=true;this.long=false;clearTimeout(this.idle);this.hold=setTimeout(()=>{if(!this.armed||!this.cb.canUse()){this.cancel();return;}this.long=true;this.cb.onScan?.(true);this.cb.onAdvance();this.maxHold=setTimeout(()=>this.cancel(),20000);this.scroll=setInterval(()=>{if(this.armed&&this.cb.canUse())this.cb.onAdvance();else this.cancel();},Math.max(350,Math.min(1500,this.cb.speed())));},380);return true;}
   if(this.armed)return false;
   if(pressed&&!this.down){this.down=true;this.channel=channel;this.downAt=now;this.eligible=this.cb.canUnlock();if(!this.eligible)this.lastTap=-Infinity;}
-  else if(!pressed&&this.down){this.down=false;const tap=this.eligible&&this.cb.canUnlock()&&now-this.downAt<=250;const double=tap&&this.lastChannel===channel&&this.downAt-this.lastTap>=40&&this.downAt-this.lastTap<=350;this.eligible=false;if(double)this.arm();else {this.lastTap=tap?now:-Infinity;this.lastChannel=tap?channel:-1;this.channel=-1;}}
+  else if(!pressed&&this.down){this.down=false;const tap=this.eligible&&this.cb.canUnlock()&&now-this.downAt<=400;const double=tap&&this.lastChannel===channel&&this.downAt-this.lastTap>=25&&this.downAt-this.lastTap<=600;this.eligible=false;if(double)this.arm();else {this.lastTap=tap?now:-Infinity;this.lastChannel=tap?channel:-1;this.channel=-1;}}
   return false;
  }
 }
