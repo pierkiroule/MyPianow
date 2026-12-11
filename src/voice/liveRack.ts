@@ -28,9 +28,9 @@ export class LiveRack{
   this.drumInput.connect(this.output);this.drumInput.connect(this.drumMonitor).connect(ctx.destination);
   this.update(initial,true);
  }
- update(values:LiveFx,immediate=false){
+ update(values:LiveFx,immediate=false,fade?:number){
   const fx=cleanFx(values),now=this.ctx.currentTime;
-  const set=(p:AudioParam,v:number,smooth=.045)=>{p.cancelScheduledValues(now);if(immediate)p.setValueAtTime(v,now);else p.setTargetAtTime(v,now,smooth);};
+  const set=(p:AudioParam,v:number,smooth=.045)=>{p.cancelScheduledValues(now);if(immediate)p.setValueAtTime(v,now);else p.setTargetAtTime(v,now,fade===undefined?smooth:Math.max(.015,fade/3));};
   set(this.pre.gain,10**(fx.inputDb/20));set(this.bass.gain,fx.bass);set(this.mid.gain,fx.mid);set(this.treble.gain,fx.treble);
   set(this.felt.gain,-fx.felt*.1);set(this.feltCut.gain,-fx.felt*.08);
   set(this.room.gain,fx.reverb*.0025,.12);set(this.echo.gain,fx.delay*.0025,.09);set(this.feedback.gain,fx.delay*.003,.09);
