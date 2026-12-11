@@ -3,33 +3,44 @@ import {DrumEngine,freshPattern,restoreDrums,savePattern,saveSample,resetSample,
 import type {DrumPattern,DrumSample} from "./drumEngine";
 import {capturePad,phoneMicrophones} from "./drumCapture";
 import type {LiveRack} from "./liveRack";
-type Props={rack:LiveRack|null;context:AudioContext|null;recording:boolean;locked:boolean;onNotice:(s:string)=>void;onSampleBusy:(v:boolean)=>void;onSilence:()=>void;onHit?:(slot:number,at:number,volume:number)=>void;suspended?:boolean;onPlaying?:(v:boolean)=>void};
-export default function DrumPad({rack,context,recording,locked,onNotice,onSampleBusy,onSilence,onHit,suspended,onPlaying}:Props){
+type RhythmRequest={seq:number;action:"keep"|"on"|"off"};
+type Props={morphoRequest?:RhythmRequest|null;rack:LiveRack|null;context:AudioContext|null;recording:boolean;locked:boolean;onNotice:(s:string)=>void;onSampleBusy:(v:boolean)=>void;onSilence:()=>void;onHit?:(slot:number,at:number,volume:number)=>void;suspended?:boolean;onPlaying?:(v:boolean)=>void};
+export default function DrumPad({rack,context,recording,locked,onNotice,onSampleBusy,onSilence,onHit,suspended,onPlaying,morphoRequest}:Props){
  const [mode,setMode]=useState<"pads"|"sequence">("pads"),[pattern,setPattern]=useState(freshPattern),[samples,setSamples]=useState<DrumSample[]>([]),[loaded,setLoaded]=useState(false),[playing,setPlaying]=useState(false),[step,setStep]=useState(-1),[selected,setSelected]=useState(0),[edit,setEdit]=useState(false),[capture,setCapture]=useState<""|"opening"|"recording">(""),[busy,setBusy]=useState(false),[learn,setLearn]=useState(false),[micList,setMicList]=useState<MediaDeviceInfo[]>([]),[mic,setMic]=useState(""),[slots,setSlots]=useState<string[]>([]),[slot,setSlot]=useState("Pattern 1");
- const p=useRef(pattern),assets=useRef<DrumSample[]>([]),engine=useRef<DrumEngine|null>(null),own=useRef<AudioContext|null>(null),pending=useRef<Promise<void>>(Promise.resolve()),abort=useRef<AbortController|null>(null),alive=useRef(true),preparing=useRef(false),safe=useRef(false),generation=useRef(0),attached=useRef<LiveRack|null>(null);
+ const p=useRef(pattern),assets=useRef<DrumSample[]>([]),engine=useRef<DrumEngine|null>(null),own=useRef<AudioContext|null>(null),pending=useRef<Promise<void>>(Promise.resolve()),abort=useRef<AbortController|null>(null),alive=useRef(true),preparing=useRef(false),safe=useRef(false),generation=useRef(0),attached=useRef<LiveRack|null>(null),lastMorpho=useRef(0),rhythmToken=useRef(0),[prepared,setPrepared]=useState(false);
  const callbacks=useRef({onHit,onPlaying});callbacks.current={onHit,onPlaying};
  useEffect(()=>{if(suspended)engine.current?.stop();},[suspended]);
  useEffect(()=>{callbacks.current.onPlaying?.(playing);},[playing]);
  const note=(s:string)=>{if(alive.current)onNotice(s);};
  useEffect(()=>{alive.current=true;void restoreDrums().then(v=>{if(!alive.current)return;p.current=v.pattern;assets.current=v.samples;setPattern(v.pattern);setSamples(v.samples);}).catch(e=>note(String(e))).finally(()=>{if(alive.current)setLoaded(true);});void savedPatterns().then(v=>{if(alive.current)setSlots(v);}).catch(()=>{});return()=>{alive.current=false;++generation.current;abort.current?.abort();engine.current?.dispose();engine.current=null;void own.current?.close();own.current=null;};},[]);
- useEffect(()=>{++generation.current;safe.current=false;engine.current?.dispose();engine.current=null;attached.current=null;setPlaying(false);setLearn(false);if(own.current){void own.current.close();own.current=null;}return()=>{engine.current?.dispose();engine.current=null;};},[rack,context]);
- useEffect(()=>{const hidden=()=>{if(document.hidden){engine.current?.stop();safe.current=false;abort.current?.abort();}};document.addEventListener("visibilitychange",hidden);return()=>document.removeEventListener("visibilitychange",hidden);},[]);
+ useEffect(()=>{++generation.current;safe.current=false;setPrepared(false);++rhythmToken.current;engine.current?.dispose();engine.current=null;attached.current=null;setPlaying(false);setLearn(false);if(own.current){void own.current.close();own.current=null;}return()=>{engine.current?.dispose();engine.current=null;};},[rack,context]);
+ useEffect(()=>{const hidden=()=>{if(document.hidden){engine.current?.stop();safe.current=false;setPrepared(false);++rhythmToken.current;abort.current?.abort();}};document.addEventListener("visibilitychange",hidden);return()=>document.removeEventListener("visibilitychange",hidden);},[]);
  function change(next:DrumPattern){p.current=next;setPattern(next);pending.current=pending.current.then(()=>savePattern(next)).catch(()=>note("Pattern non sauvegardé."));}
  function track(i:number,patch:Partial<DrumPattern["tracks"][number]>){change({...p.current,tracks:p.current.tracks.map((t,j)=>i===j?{...t,...patch}:t)});}
  function toggleStep(i:number,j:number){track(i,{steps:p.current.tracks[i].steps.map((v,k)=>k===j?!v:v)});}
- async function audio(){
-  if(rack&&context){if(!safe.current){if(!confirm("Pour jouer les percussions sur les enceintes du Yamaha, vérifie que Audio Loopback est désactivé. Continuer ?"))throw Error("Lecture annulée.");safe.current=true;}if(context.state!=="running")await context.resume();if(context.state!=="running")throw Error("Audio suspendu.");return {ctx:context,out:rack.drumInput};}
+ async function audio(allowPrompt=true){
+  if(rack&&context){if(!safe.current){if(!allowPrompt)throw Error("Prépare le rythme dans le Labo avant de lancer un Morpho rythmique.");if(!confirm("Vérifie que le retour audio vers USB est désactivé sur le piano (Audio Loopback OFF si disponible). Continuer ?"))throw Error("Lecture annulée.");safe.current=true;setPrepared(true);}if(context.state!=="running")await context.resume();if(context.state!=="running")throw Error("Audio suspendu.");return {ctx:context,out:rack.drumInput};}
   if(!own.current||own.current.state==="closed")own.current=new AudioContext({latencyHint:"interactive"});const ctx=own.current;if(ctx.state!=="running")await ctx.resume();if(ctx.state!=="running")throw Error("Audio suspendu.");return {ctx,out:ctx.destination};
  }
- async function ensure(){
+ async function ensure(allowPrompt=true){
   if(engine.current)return engine.current;
-  const gen=generation.current,{ctx,out}=await audio();if(!alive.current||gen!==generation.current||document.hidden)throw Error("Sortie audio modifiée.");
+  const gen=generation.current,{ctx,out}=await audio(allowPrompt);if(!alive.current||gen!==generation.current||document.hidden)throw Error("Sortie audio modifiée.");
   const e=new DrumEngine(ctx,out,()=>p.current);for(const s of assets.current)e.setSample(s);e.onHit=(slot,at,volume)=>callbacks.current.onHit?.(slot,at,volume);e.onStep=v=>{if(alive.current)setStep(v);};e.onStop=()=>{if(alive.current){setPlaying(false);setLearn(false);}};engine.current=e;attached.current=rack;return e;
  }
  async function hit(i:number){
   if(!loaded||busy||locked||suspended||preparing.current)return;setSelected(i);preparing.current=true;try{const e=await ensure();e.hit(i);if(learn&&playing){const j=e.quantize();track(i,{steps:p.current.tracks[i].steps.map((v,k)=>k===j?true:v)});}}catch(e){note(String(e));}finally{preparing.current=false;}
  }
- async function transport(){if(!loaded||busy||locked||preparing.current)return;if(playing){engine.current?.stop();return;}preparing.current=true;try{const e=await ensure();e.start();setPlaying(true);}catch(e){note(String(e));}finally{preparing.current=false;}}
+ async function transport(){if(!loaded||busy||locked||preparing.current||suspended)return;++rhythmToken.current;if(playing){engine.current?.stop();return;}preparing.current=true;try{const e=await ensure();e.start();setPlaying(true);}catch(e){note(String(e));}finally{preparing.current=false;}}
+ async function prepareRhythm(){if(!loaded||busy||locked||suspended||preparing.current||!rack)return;preparing.current=true;try{await ensure(true);note("Rythme prêt pour les Morphos.");}catch(e){note(String(e));}finally{preparing.current=false;}}
+ useEffect(()=>{
+  if(!morphoRequest||morphoRequest.seq===lastMorpho.current)return;lastMorpho.current=morphoRequest.seq;
+  const token=++rhythmToken.current;
+  if(morphoRequest.action==="off"){engine.current?.stop();return;}
+  if(morphoRequest.action!=="on"||playing)return;
+  if(!loaded||busy||locked||suspended||!rack||!safe.current||preparing.current){note("Rythme non lancé : prépare-le dans le Labo avec le piano connecté.");return;}
+  if(!p.current.tracks.some(t=>!t.muted&&t.steps.some(Boolean))){note("Rythme non lancé : ajoute des pas au séquenceur.");return;}
+  preparing.current=true;void ensure(false).then(e=>{if(token===rhythmToken.current&&alive.current&&!document.hidden){e.start();setPlaying(true);}}).catch(e=>note(String(e))).finally(()=>{preparing.current=false;});
+ },[morphoRequest]);
  async function assign(sample:DrumSample){await saveSample(sample);assets.current=[...assets.current.filter(s=>s.slot!==sample.slot),sample];engine.current?.setSample(sample);setSamples(assets.current);track(sample.slot,{name:sample.name});note("Sample sauvegardé.");}
  async function imported(file?:File){if(!file||busy||recording||locked)return;setBusy(true);onSampleBusy(true);try{engine.current?.stop();if(file.size>20*1024*1024)throw Error("Fichier limité à 20 Mo.");const decoder=new OfflineAudioContext(2,1,44100),b=await decoder.decodeAudioData(await file.arrayBuffer());await assign(sampleFromBuffer(selected,file.name.replace(/\.[^.]+$/,""),b));}catch(e){note(String(e));}finally{setBusy(false);onSampleBusy(false);}}
  async function mics(){if(busy||recording||locked)return;setBusy(true);onSampleBusy(true);try{const d=await phoneMicrophones();setMicList(d);setMic(d[0]?.deviceId||"");if(!d.length)note("Aucun microphone distinct du piano n’est disponible. Android peut réserver l’entrée au périphérique USB.");}catch(e){note(String(e));}finally{setBusy(false);onSampleBusy(false);}}
@@ -42,6 +53,7 @@ export default function DrumPad({rack,context,recording,locked,onNotice,onSample
  const selectedSample=samples.find(s=>s.slot===selected),disabled=!loaded||busy||locked||!!suspended;
  return <section className="pianow-drums" aria-label="Drum Pad">
  <div className="section-head"><h2>Drum Pad</h2><button className={playing?"active":""} disabled={disabled} onClick={()=>void transport()}>{playing?"■ Stop rythme":"▶ Jouer rythme"}</button></div>
+ {rack&&<button disabled={disabled||prepared} onClick={()=>void prepareRhythm()}>{prepared?"Rythme prêt pour les Morphos":"Préparer le rythme pour les Morphos"}</button>}
  <div className="drum-tabs" role="group" aria-label="Mode Drum Pad"><button aria-pressed={mode==="pads"} className={mode==="pads"?"active":""} onClick={()=>setMode("pads")}>Pads</button><button aria-pressed={mode==="sequence"} className={mode==="sequence"?"active":""} onClick={()=>setMode("sequence")}>Séquenceur</button></div>
  {mode==="pads"?<div className="drum-pads">{pattern.tracks.map((t,i)=><button key={i} className={(selected===i?"selected ":"")+(t.muted?"muted":"")} disabled={disabled} onPointerDown={e=>{if(e.button===0)void hit(i);}} onClick={e=>{if(e.detail===0)void hit(i);}} aria-label={"Pad "+t.name}><span>{t.name}</span><small>{i+1}</small></button>)}</div>:<div className="drum-sequence-scroll"><div className="drum-sequence"><div className="drum-step-row"><span/>{Array.from({length:16},(_,i)=><small key={i}>{i%4===0?i/4+1:"·"}</small>)}</div>{pattern.tracks.map((t,i)=><div className="drum-step-row" key={i}><button className="drum-row-name" onClick={()=>{setSelected(i);void hit(i);}} disabled={disabled}>{t.name}</button>{t.steps.map((v,j)=><button key={j} className={(v?"on ":"")+(step===j?"current ":"")+(j%4===0?"beat":"")} aria-label={t.name+" pas "+(j+1)} aria-pressed={v} disabled={disabled} onClick={()=>toggleStep(i,j)}/>)}</div>)}</div></div>}
  <div className="drum-tools"><label>Tempo <strong>{pattern.bpm}</strong><input aria-label="Tempo rythme" type="range" min="40" max="220" value={pattern.bpm} disabled={playing||disabled} onChange={e=>change({...p.current,bpm:+e.target.value})}/></label><label>Swing <strong>{Math.round(pattern.swing*100)} %</strong><input aria-label="Swing rythme" type="range" min="0" max=".6" step=".01" value={pattern.swing} disabled={playing||disabled} onChange={e=>change({...p.current,swing:+e.target.value})}/></label></div>
