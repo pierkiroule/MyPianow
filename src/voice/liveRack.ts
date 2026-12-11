@@ -13,7 +13,7 @@ export class LiveRack{
   this.input=gain(1);this.pre=gain(10**(-9/20));this.bass=eq("lowshelf",150);this.mid=eq("peaking",850);this.treble=eq("highshelf",3500);this.felt=eq("highshelf",1800);
   // A second shelf adds a softer upper register; both are identity at felt=0.
   this.feltCut=eq("highshelf",5200);
-  const sum=gain(1);this.pianoTap=sum;this.drumInput=gain(1);this.drumMonitor=gain(1);
+  const sum=gain(1);this.pianoTap=sum;this.drumInput=gain(1);this.drumMonitor=gain(.75);
   this.input.connect(this.pre).connect(this.bass).connect(this.mid).connect(this.treble).connect(this.felt).connect(this.feltCut);
   this.feltCut.connect(sum);
   const conv=ctx.createConvolver();conv.buffer=impulse(ctx);this.nodes.push(conv);
@@ -25,12 +25,15 @@ export class LiveRack{
   this.monitor=gain(0);sum.connect(this.output).connect(this.monitor).connect(ctx.destination);
   // Drums are recorded by the master limiter even when piano monitoring is off.
   // The separate drum return is audible only when the processed master is muted.
-  this.drumInput.connect(this.output);this.drumInput.connect(this.drumMonitor).connect(ctx.destination);
+  this.drumInput.connect(this.output);
+  const drumLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(drumLimiter);
+  drumLimiter.parameters.get("ceiling")!.value=10**(-2/20);
+  this.drumInput.connect(drumLimiter).connect(this.drumMonitor).connect(ctx.destination);
   this.update(initial,true);
  }
  update(values:LiveFx,immediate=false,fade?:number){
   const fx=cleanFx(values),now=this.ctx.currentTime;
-  const set=(p:AudioParam,v:number,smooth=.045)=>{p.cancelScheduledValues(now);if(immediate)p.setValueAtTime(v,now);else p.setTargetAtTime(v,now,fade===undefined?smooth:Math.max(.015,fade/3));};
+  const set=(p:AudioParam,v:number,smooth=.045)=>{if(immediate){p.cancelScheduledValues(now);p.setValueAtTime(v,now);return;}if(typeof p.cancelAndHoldAtTime==="function")p.cancelAndHoldAtTime(now);else{const current=p.value;p.cancelScheduledValues(now);p.setValueAtTime(current,now);}if(fade!==undefined)p.linearRampToValueAtTime(v,now+Math.max(.015,fade));else p.setTargetAtTime(v,now,smooth);};
   set(this.pre.gain,10**(fx.inputDb/20));set(this.bass.gain,fx.bass);set(this.mid.gain,fx.mid);set(this.treble.gain,fx.treble);
   set(this.felt.gain,-fx.felt*.1);set(this.feltCut.gain,-fx.felt*.08);
   set(this.room.gain,fx.reverb*.0025,.12);set(this.echo.gain,fx.delay*.0025,.09);set(this.feedback.gain,fx.delay*.003,.09);
