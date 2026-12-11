@@ -6,9 +6,9 @@ export const limits:Record<keyof LiveFx,[number,number]>={inputDb:[-24,0],bass:[
 export function cleanFx(input:Partial<LiveFx>):LiveFx{const out=neutral();for(const key of Object.keys(out) as (keyof LiveFx)[]){const v=input?.[key];if(typeof v==="number"&&Number.isFinite(v))out[key]=Math.max(limits[key][0],Math.min(limits[key][1],v));}return out;}
 export type MonitorMode="off"|"wet"|"full";
 export class LiveRack{
- readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;readonly returnMeter:AnalyserNode;
+ readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;readonly returnMeter:AnalyserNode;readonly fxMeter:AnalyserNode;
  private bass:BiquadFilterNode;private mid:BiquadFilterNode;private treble:BiquadFilterNode;private felt:BiquadFilterNode;private feltCut:BiquadFilterNode;
- private drumMonitor:GainNode;private drumCaptureDelay:DelayNode;private wetMonitor:GainNode;private wetBoost:GainNode;private returnMix:GainNode;private returnLevel=1;private monitorMode:MonitorMode="off";private drumAllowed=false;private disposed=false;private probeStop:(()=>void)|null=null;private speakerStop:(()=>void)|null=null;private backing:AudioBufferSourceNode|null=null;private backingGain:GainNode;private wetLimiter:AudioWorkletNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
+ private drumMonitor:GainNode;private drumCaptureDelay:DelayNode;private wetMonitor:GainNode;private wetBoost:GainNode;private returnMix:GainNode;private returnLevel=1;private monitorMode:MonitorMode="off";private drumAllowed=false;private disposed=false;private probeStop:(()=>void)|null=null;private speakerStop:(()=>void)|null=null;private backing:AudioBufferSourceNode|null=null;private backingGain:GainNode;private wetLimiter:AudioWorkletNode;private reflections:GainNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
  constructor(private ctx:AudioContext,initial:LiveFx){
   const gain=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
   const eq=(type:BiquadFilterType,f:number)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=.707;this.nodes.push(n);return n;};
@@ -21,6 +21,10 @@ export class LiveRack{
   this.feltCut.connect(sum);
   const conv=ctx.createConvolver();conv.buffer=impulse(ctx);this.nodes.push(conv);
   this.room=gain(0);this.feltCut.connect(conv).connect(this.room).connect(sum);this.room.connect(wet);
+  // The convolver tail can be subtle on a low USB input. Add distinct early
+  // reflections to the same recorded and monitored effect, never a dry duplicate.
+  this.reflections=gain(0);this.reflections.connect(sum);this.reflections.connect(wet);
+  for(const [seconds,level] of [[.055,.45],[.103,.28],[.173,.18]]){const tap=ctx.createDelay(.3),g=gain(level);tap.delayTime.value=seconds;this.nodes.push(tap);this.feltCut.connect(tap).connect(g).connect(this.reflections);}
   const delay=ctx.createDelay(1);delay.delayTime.value=.36;this.nodes.push(delay);
   this.echo=gain(0);this.feedback=gain(0);this.feltCut.connect(delay);delay.connect(this.echo).connect(sum);this.echo.connect(wet);delay.connect(this.feedback).connect(delay);
   this.output=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.output);
@@ -32,7 +36,7 @@ export class LiveRack{
   const drumLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(drumLimiter);
   drumLimiter.parameters.get("ceiling")!.value=10**(-2/20);
   this.drumInput.connect(drumLimiter).connect(this.drumMonitor).connect(this.returnMix);
-  this.wetMonitor=gain(0);this.wetLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.wetLimiter);this.wetLimiter.parameters.get("ceiling")!.value=10**(-6/20);this.wetBoost=gain(4.5);wet.connect(this.wetBoost).connect(this.wetLimiter).connect(this.wetMonitor).connect(this.returnMix);
+  this.wetMonitor=gain(0);this.wetLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.wetLimiter);this.wetLimiter.parameters.get("ceiling")!.value=10**(-6/20);this.wetBoost=gain(4.5);wet.connect(this.wetBoost).connect(this.wetLimiter).connect(this.wetMonitor).connect(this.returnMix);this.fxMeter=ctx.createAnalyser();this.fxMeter.fftSize=2048;this.nodes.push(this.fxMeter);this.wetMonitor.connect(this.fxMeter);
   this.update(initial,true);
  }
  update(values:LiveFx,immediate=false,fade?:number,force=false){
@@ -40,7 +44,7 @@ export class LiveRack{
   const set=(p:AudioParam,v:number,smooth=.045)=>{if(!immediate&&!force&&this.targets.get(p)===v)return;this.targets.set(p,v);if(immediate){p.cancelScheduledValues(now);p.setValueAtTime(v,now);return;}if(typeof p.cancelAndHoldAtTime==="function")p.cancelAndHoldAtTime(now);else{const current=p.value;p.cancelScheduledValues(now);p.setValueAtTime(current,now);}if(fade!==undefined)p.linearRampToValueAtTime(v,now+Math.max(.015,fade));else p.setTargetAtTime(v,now,smooth);};
   set(this.pre.gain,10**(fx.inputDb/20));set(this.bass.gain,fx.bass);set(this.mid.gain,fx.mid);set(this.treble.gain,fx.treble);
   set(this.felt.gain,-fx.felt*.1);set(this.feltCut.gain,-fx.felt*.08);
-  set(this.room.gain,fx.reverb*.006,.12);set(this.echo.gain,fx.delay*.006,.09);set(this.feedback.gain,fx.delay*.003,.09);
+  set(this.room.gain,fx.reverb*.006,.12);set(this.reflections.gain,fx.reverb*.0035,.12);set(this.echo.gain,fx.delay*.009,.09);set(this.feedback.gain,fx.delay*.003,.09);
   set(this.wetLimiter.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("ceiling")!,10**(fx.ceiling/20));
  }
  monitoring(mode:MonitorMode|boolean){const m=mode===true?"full":mode===false?"off":mode,t=this.ctx.currentTime;this.monitorMode=m;if(m==="off")this.drumAllowed=false;for(const [g,v] of [[this.monitor,m==="full"?.75:0],[this.wetMonitor,m==="wet"?.9:0],[this.drumMonitor,m!=="full"&&(m==="wet"||this.drumAllowed)?.65:0]] as const){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.015);}}
