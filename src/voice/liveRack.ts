@@ -4,16 +4,16 @@ export const neutral=():LiveFx=>({inputDb:-9,bass:0,mid:0,treble:0,felt:0,reverb
 export const limits:Record<keyof LiveFx,[number,number]>={inputDb:[-24,0],bass:[-9,9],mid:[-9,9],treble:[-9,9],felt:[0,100],reverb:[0,100],delay:[0,100],width:[0,150],ceiling:[-12,-1]};
 export function cleanFx(input:Partial<LiveFx>):LiveFx{const out=neutral();for(const key of Object.keys(out) as (keyof LiveFx)[]){const v=input?.[key];if(typeof v==="number"&&Number.isFinite(v))out[key]=Math.max(limits[key][0],Math.min(limits[key][1],v));}return out;}
 export class LiveRack{
- readonly input:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;
+ readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;
  private bass:BiquadFilterNode;private mid:BiquadFilterNode;private treble:BiquadFilterNode;private felt:BiquadFilterNode;private feltCut:BiquadFilterNode;
- private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];
+ private drumMonitor:GainNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];
  constructor(private ctx:AudioContext,initial:LiveFx){
   const gain=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
   const eq=(type:BiquadFilterType,f:number)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=.707;this.nodes.push(n);return n;};
   this.input=gain(1);this.pre=gain(10**(-9/20));this.bass=eq("lowshelf",150);this.mid=eq("peaking",850);this.treble=eq("highshelf",3500);this.felt=eq("highshelf",1800);
   // A second shelf adds a softer upper register; both are identity at felt=0.
   this.feltCut=eq("highshelf",5200);
-  const sum=gain(1);
+  const sum=gain(1);this.pianoTap=sum;this.drumInput=gain(1);this.drumMonitor=gain(1);
   this.input.connect(this.pre).connect(this.bass).connect(this.mid).connect(this.treble).connect(this.felt).connect(this.feltCut);
   this.feltCut.connect(sum);
   const conv=ctx.createConvolver();conv.buffer=impulse(ctx);this.nodes.push(conv);
@@ -23,6 +23,9 @@ export class LiveRack{
   this.output=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(this.output);
   const split=ctx.createChannelSplitter(2);this.nodes.push(split);this.input.connect(split);this.inputMeters=[0,1].map(c=>{const n=ctx.createAnalyser();n.fftSize=2048;split.connect(n,c);this.nodes.push(n);return n;});
   this.monitor=gain(0);sum.connect(this.output).connect(this.monitor).connect(ctx.destination);
+  // Drums are recorded by the master limiter even when piano monitoring is off.
+  // The separate drum return is audible only when the processed master is muted.
+  this.drumInput.connect(this.output);this.drumInput.connect(this.drumMonitor).connect(ctx.destination);
   this.update(initial,true);
  }
  update(values:LiveFx,immediate=false){
@@ -33,6 +36,6 @@ export class LiveRack{
   set(this.room.gain,fx.reverb*.0025,.12);set(this.echo.gain,fx.delay*.0025,.09);set(this.feedback.gain,fx.delay*.003,.09);
   set(this.output.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("ceiling")!,10**(fx.ceiling/20));
  }
- monitoring(on:boolean){this.monitor.gain.setTargetAtTime(on?.75:0,this.ctx.currentTime,.025);}
+ monitoring(on:boolean){const t=this.ctx.currentTime;this.monitor.gain.setTargetAtTime(on?.75:0,t,.025);this.drumMonitor.gain.setTargetAtTime(on?0:.75,t,.025);}
  dispose(){this.output.port.onmessage=null;this.output.onprocessorerror=null;for(const n of this.nodes)n.disconnect();}
 }
