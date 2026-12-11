@@ -10,8 +10,8 @@ class PianowRecord extends AudioWorkletProcessor {
   this.capacity=this.delay+2;this.peaks=new Float32Array(this.capacity);this.indices=new Float64Array(this.capacity);this.head=0;this.tail=0;this.frame=0;this.meterFrames=0;this.meterPeak=0;this.reduction=0;
   this.port.onmessage=e=>{
    const m=e.data;
-   if(m.type==="start"&&!this.take){this.take={id:m.id,n:0,total:0,parts:[new Float32Array(8192),new Float32Array(8192)],limit:Math.floor(sampleRate*180)};this.port.postMessage({id:m.id,started:true,at:currentTime});}
-   if(m.type==="stop"&&this.take?.id===m.id)this.finish(m.reason||"");
+   if(m.type==="start"&&!this.take){this.take={id:m.id,n:0,total:0,parts:[new Float32Array(8192),new Float32Array(8192)],limit:Math.floor(sampleRate*Math.max(.1,Math.min(600,Number.isFinite(m.seconds)?m.seconds:180))),stopAfter:0,stopReason:""};this.port.postMessage({id:m.id,started:true,at:currentTime});}
+   if(m.type==="stop"&&this.take?.id===m.id){if(m.reason)this.finish(m.reason);else{this.take.stopAfter=this.delay;this.take.stopReason="";}}
   };
  }
  flush(){const t=this.take;if(!t||!t.n)return;const channels=t.parts.map(a=>a.slice(0,t.n));this.port.postMessage({id:t.id,channels},channels.map(a=>a.buffer));t.n=0;}
@@ -37,7 +37,7 @@ class PianowRecord extends AudioWorkletProcessor {
    const t=this.take;if(!t)continue;
    t.parts[0][t.n]=x;t.parts[1][t.n]=y;t.n++;t.total++;
    if(t.n===8192)this.flush();
-   if(t.total>=t.limit)this.finish("Durée maximale atteinte");
+   if(t.total>=t.limit)this.finish("Durée maximale atteinte");else if(t.stopAfter>0&&--t.stopAfter===0)this.finish(t.stopReason);
   }return true;
  }
 }
