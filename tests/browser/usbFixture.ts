@@ -9,6 +9,9 @@ export async function installUsbFixture(page: Page) {
         super(...args);
         window.__qaContext = this;
         this.__qaCapture = this.createMediaStreamDestination();
+        this.__qaOutput = this.createAnalyser();
+        this.__qaOutput.fftSize=2048;
+        this.__qaOutput.connect(this.createMediaStreamDestination());
         this.__qaPiano = Native.prototype.createGain.call(this);
         this.__qaPiano.gain.value = 0.06;
         const oscillator = this.createOscillator();
@@ -32,8 +35,7 @@ export async function installUsbFixture(page: Page) {
           connect = gain.connect.bind(gain);
         gain.connect = (target, ...args) => {
           const result = connect(target, ...args);
-          if (target === this.destination && window.__qaLoopback)
-            connect(this.__qaCapture);
+          if (target === this.destination){connect(this.__qaOutput);if(window.__qaLoopback)connect(this.__qaCapture);}
           return result;
         };
         return gain;
