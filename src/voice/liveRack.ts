@@ -11,7 +11,7 @@ export class LiveRack{
  constructor(private ctx:AudioContext,initial:LiveFx){
   const gain=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
   const eq=(type:BiquadFilterType,f:number)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=.707;this.nodes.push(n);return n;};
-  this.returnMix=gain(1);this.returnMeter=ctx.createAnalyser();this.returnMeter.fftSize=2048;this.nodes.push(this.returnMeter);this.returnMix.connect(this.returnMeter).connect(ctx.destination);
+  this.returnMix=gain(.85);this.returnMeter=ctx.createAnalyser();this.returnMeter.fftSize=2048;this.nodes.push(this.returnMeter);this.returnMix.connect(this.returnMeter);this.returnMix.connect(ctx.destination);
   this.input=gain(1);this.pre=gain(10**(-9/20));this.bass=eq("lowshelf",150);this.mid=eq("peaking",850);this.treble=eq("highshelf",3500);this.felt=eq("highshelf",1800);
   // A second shelf adds a softer upper register; both are identity at felt=0.
   this.feltCut=eq("highshelf",5200);
@@ -42,8 +42,8 @@ export class LiveRack{
   set(this.room.gain,fx.reverb*.006,.12);set(this.echo.gain,fx.delay*.006,.09);set(this.feedback.gain,fx.delay*.003,.09);
   set(this.wetLimiter.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("ceiling")!,10**(fx.ceiling/20));
  }
- monitoring(mode:MonitorMode|boolean){const m=mode===true?"full":mode===false?"off":mode,t=this.ctx.currentTime;this.monitorMode=m;if(m==="off")this.drumAllowed=false;for(const [g,v] of [[this.monitor,m==="full"?.75:0],[this.wetMonitor,m==="wet"?this.returnLevel:0],[this.drumMonitor,m!=="full"&&(m==="wet"||this.drumAllowed)?.65:0]] as const){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.015);}}
- wetLevel(level:number){this.returnLevel=Math.max(.15,Math.min(1.5,level));if(this.monitorMode==="wet"){const t=this.ctx.currentTime;this.wetMonitor.gain.cancelScheduledValues(t);this.wetMonitor.gain.setTargetAtTime(this.returnLevel,t,.03);}}
+ monitoring(mode:MonitorMode|boolean){const m=mode===true?"full":mode===false?"off":mode,t=this.ctx.currentTime;this.monitorMode=m;if(m==="off")this.drumAllowed=false;for(const [g,v] of [[this.monitor,m==="full"?.75:0],[this.wetMonitor,m==="wet"?.9:0],[this.drumMonitor,m!=="full"&&(m==="wet"||this.drumAllowed)?.65:0]] as const){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.015);}}
+ wetLevel(level:number){this.returnLevel=Math.max(.15,Math.min(1.5,level));const t=this.ctx.currentTime;this.wetBoost.gain.cancelScheduledValues(t);this.wetBoost.gain.setTargetAtTime(2.5*this.returnLevel,t,.03);}
  // Advisory check: a quiet frequency-coded return must not appear at the raw USB input.
  // A negative result is not proof; a positive or uncertain result prevents monitoring.
  async checkLoopback():Promise<"clear"|"detected"|"uncertain">{
