@@ -16,7 +16,7 @@ test("mobile navigation, CC66 pedal and non-destructive MIDI correction",async({
  await page.getByRole("button",{name:"Prêt à jouer",exact:true}).click();
  const send=async(data:number[])=>page.evaluate(d=>{const w=window as unknown as {__qaMidi:{onmidimessage:(e:{data:Uint8Array})=>void}};w.__qaMidi.onmidimessage({data:new Uint8Array(d)});},data);
  // A normal pedal press is forwarded, not captured by Morpho.
- await send([176,66,127]);await page.waitForTimeout(320);await send([176,66,0]);
+ await send([176,66,127]);await page.waitForTimeout(480);await send([176,66,0]);
  await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
  await send([176,66,127]);await page.waitForTimeout(60);await send([176,66,0]);await page.waitForTimeout(90);
  await send([176,66,127]);await page.waitForTimeout(60);await send([176,66,0]);
