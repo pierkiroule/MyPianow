@@ -24,6 +24,7 @@ function validateScore(s:ScoreInfo){
  for(const h of s.drums)if(!h||!textOk(h.id)||!finite(h.at,0,s.duration)||!integer(h.slot,0,7)||!finite(h.volume,0,1))throw Error("Percussion invalide.");
  for(const k of FX_KEYS){const p=s.fx?.[k];if(!Array.isArray(p)||!p.length||p.length>20000||p.some((v,i)=>!v||!finite(v.at,0,MAX_TAKE_SECONDS+1)||!finite(v.value,...limits[k])||i>0&&v.at<p[i-1].at))throw Error("Automation invalide.");}
  const slots=new Set<number>();for(const a of s.samples){if(!a||!integer(a.slot,0,7)||slots.has(a.slot)||!textOk(a.name)||!integer(a.rate,8000,192000)||!integer(a.channels,1,2)||!integer(a.frames,1,a.rate*8))throw Error("Sample invalide.");slots.add(a.slot);}
+ if(s.drumCaptureMs!==undefined&&!finite(s.drumCaptureMs,0,500))throw Error("Synchronisation du rythme invalide.");
  if((s.voice!==undefined&&!["native","cfx","bosendorfer","pop"].includes(s.voice))||(s.latencyMs!==undefined&&!finite(s.latencyMs,0,250)))throw Error("Profil de timbre invalide.");
 }
 export async function makeArchive(t:Recording){
