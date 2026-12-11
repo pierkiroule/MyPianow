@@ -1,4 +1,5 @@
 import {impulse} from "../engine/dsp/effects";
+import {clampSyncMs} from "./syncClock";
 export type LiveFx={inputDb:number;bass:number;mid:number;treble:number;felt:number;reverb:number;delay:number;width:number;ceiling:number};
 export const neutral=():LiveFx=>({inputDb:-9,bass:0,mid:0,treble:0,felt:0,reverb:0,delay:0,width:100,ceiling:-2});
 export const limits:Record<keyof LiveFx,[number,number]>={inputDb:[-24,0],bass:[-9,9],mid:[-9,9],treble:[-9,9],felt:[0,100],reverb:[0,100],delay:[0,100],width:[0,150],ceiling:[-12,-1]};
@@ -7,7 +8,7 @@ export type MonitorMode="off"|"wet"|"full";
 export class LiveRack{
  readonly input:GainNode;readonly drumInput:GainNode;readonly pianoTap:GainNode;readonly output:AudioWorkletNode;readonly inputMeters:AnalyserNode[];readonly monitor:GainNode;readonly returnMeter:AnalyserNode;
  private bass:BiquadFilterNode;private mid:BiquadFilterNode;private treble:BiquadFilterNode;private felt:BiquadFilterNode;private feltCut:BiquadFilterNode;
- private drumMonitor:GainNode;private wetMonitor:GainNode;private wetBoost:GainNode;private returnMix:GainNode;private returnLevel=1;private monitorMode:MonitorMode="off";private drumAllowed=false;private disposed=false;private probeStop:(()=>void)|null=null;private speakerStop:(()=>void)|null=null;private wetLimiter:AudioWorkletNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
+ private drumMonitor:GainNode;private drumCaptureDelay:DelayNode;private wetMonitor:GainNode;private wetBoost:GainNode;private returnMix:GainNode;private returnLevel=1;private monitorMode:MonitorMode="off";private drumAllowed=false;private disposed=false;private probeStop:(()=>void)|null=null;private speakerStop:(()=>void)|null=null;private wetLimiter:AudioWorkletNode;private pre:GainNode;private room:GainNode;private echo:GainNode;private feedback:GainNode;private nodes:AudioNode[]=[];private targets=new Map<AudioParam,number>();
  constructor(private ctx:AudioContext,initial:LiveFx){
   const gain=(v:number)=>{const n=ctx.createGain();n.gain.value=v;this.nodes.push(n);return n;};
   const eq=(type:BiquadFilterType,f:number)=>{const n=ctx.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=.707;this.nodes.push(n);return n;};
@@ -27,7 +28,7 @@ export class LiveRack{
   this.monitor=gain(0);sum.connect(this.output).connect(this.monitor).connect(this.returnMix);
   // Drums are recorded by the master limiter even when piano monitoring is off.
   // The separate drum return is audible only when the processed master is muted.
-  this.drumInput.connect(this.output);
+  this.drumCaptureDelay=ctx.createDelay(.6);this.drumCaptureDelay.delayTime.value=0;this.nodes.push(this.drumCaptureDelay);this.drumInput.connect(this.drumCaptureDelay).connect(this.output);
   const drumLimiter=new AudioWorkletNode(ctx,"pianow-record-v2",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});this.nodes.push(drumLimiter);
   drumLimiter.parameters.get("ceiling")!.value=10**(-2/20);
   this.drumInput.connect(drumLimiter).connect(this.drumMonitor).connect(this.returnMix);
@@ -43,6 +44,7 @@ export class LiveRack{
   set(this.wetLimiter.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("width")!,fx.width/100);set(this.output.parameters.get("ceiling")!,10**(fx.ceiling/20));
  }
  monitoring(mode:MonitorMode|boolean){const m=mode===true?"full":mode===false?"off":mode,t=this.ctx.currentTime;this.monitorMode=m;if(m==="off")this.drumAllowed=false;for(const [g,v] of [[this.monitor,m==="full"?.75:0],[this.wetMonitor,m==="wet"?.9:0],[this.drumMonitor,m!=="full"&&(m==="wet"||this.drumAllowed)?.65:0]] as const){g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.015);}}
+ setDrumCaptureOffset(ms:number){const t=this.ctx.currentTime;this.drumCaptureDelay.delayTime.cancelScheduledValues(t);this.drumCaptureDelay.delayTime.setValueAtTime(clampSyncMs(ms)/1000,t);}
  wetLevel(level:number){this.returnLevel=Math.max(.15,Math.min(1.5,level));const t=this.ctx.currentTime;this.wetBoost.gain.cancelScheduledValues(t);this.wetBoost.gain.setTargetAtTime(4.5*this.returnLevel,t,.03);}
  // A short quiet signal goes to precisely the same audio destination as the FX.
  // It is independent of the piano's MIDI/input and never enters the recording mix.
