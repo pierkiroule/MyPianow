@@ -4,7 +4,7 @@ test("detect and learn pedal with MIDI input only, preserve Local Control and la
  await installUsbFixture(page);await page.goto("/");
  await page.evaluate(()=>{const w=window as unknown as {__qaMidi:EventTarget&{id:string}};Object.defineProperty(navigator,"requestMIDIAccess",{configurable:true,value:async()=>({inputs:new Map([[w.__qaMidi.id,w.__qaMidi]]),outputs:new Map(),onstatechange:null})});});
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
- await page.getByRole("button",{name:"Détecter MIDI",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Enregistrer",exact:false})).toBeEnabled();await page.getByRole("button",{name:"Configuration USB",exact:true}).click();
  const send=async(data:number[])=>page.evaluate(d=>{const w=window as unknown as {__qaMidi:{onmidimessage:(e:{data:Uint8Array})=>void}};w.__qaMidi.onmidimessage({data:new Uint8Array(d)});},data);
  await expect(page.getByLabel("Pilotage Morpho · pédale centrale",{exact:true})).toBeEnabled();
  await expect(page.getByLabel("Retour MIDI · pédale centrale",{exact:true})).toBeDisabled();
@@ -14,11 +14,10 @@ test("detect and learn pedal with MIDI input only, preserve Local Control and la
  await expect(page.getByRole("button",{name:"Relâcher CC66 · annuler",exact:true})).toBeVisible();
  await send([176,66,0]);await expect(page.getByLabel("Diagnostic pédale MIDI")).toContainText("Pédale relâchée");await expect(page.getByLabel("Pilotage Morpho · pédale centrale",{exact:true})).toBeChecked();
  await page.getByRole("button",{name:"Fermer",exact:true}).click();
- await send([176,66,127]);await page.waitForTimeout(100);await send([176,66,0]);await page.waitForTimeout(120);await send([176,66,127]);await page.waitForTimeout(100);await send([176,66,0]);
- await expect(page.locator(".morpho-mode")).toContainText("Mode Morpho");
- await send([176,66,127]);await page.waitForTimeout(500);await send([176,66,0]);
- await expect(page.locator(".morpho-bubble.focus")).toContainText("Intime");
- await send([176,66,127]);await page.waitForTimeout(90);await send([176,66,0]);
+ await send([176,66,127]);await page.waitForTimeout(100);await send([176,66,0]);
+ await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
+ await send([176,66,127]);await expect(page.locator(".morpho-mode")).toHaveText("Défilement…");
+ await expect(page.locator(".morpho-bubble.focus")).toContainText("Intime");await send([176,66,0]);
  await expect(page.locator(".morpho-bubble.focus")).toContainText("En cours");
  await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
 });
