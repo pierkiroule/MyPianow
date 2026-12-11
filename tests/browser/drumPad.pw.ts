@@ -1,0 +1,32 @@
+import {test,expect} from "@playwright/test";
+import {readFile} from "node:fs/promises";
+import {installUsbFixture} from "./usbFixture";
+test("drum pads and sequencer share pattern and the rhythm is present in the recorded WAV",async({page})=>{
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ const drums=page.getByRole("region",{name:"Drum Pad"});
+ await expect(drums.getByRole("button",{name:"Pad Kick",exact:true})).toBeEnabled();
+ await drums.getByRole("button",{name:"Séquenceur",exact:true}).click();
+ await drums.getByRole("button",{name:"Kick pas 1",exact:true}).click();
+ await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
+ await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
+ await page.getByRole("button",{name:"Connecter audio USB",exact:true}).click();
+ await page.getByRole("button",{name:"Prêt à jouer",exact:true}).click();
+ await drums.getByRole("button",{name:"Séquenceur",exact:true}).click();
+ await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
+ // No piano signal: any nonzero PCM in the take must originate from the pads.
+ await page.evaluate(()=>{(window as unknown as {__qaContext:{__qaPiano:GainNode}}).__qaContext.__qaPiano.gain.value=0;});
+ await page.getByRole("button",{name:"Enregistrer",exact:false}).click();
+ await expect(page.getByRole("button",{name:"Arrêter",exact:false})).toBeVisible();
+ await drums.getByRole("button",{name:"Jouer rythme",exact:false}).click();
+ await expect(drums.getByRole("button",{name:"Stop rythme",exact:false})).toBeVisible();
+ await drums.getByRole("button",{name:"Pads",exact:true}).click();
+ await drums.getByRole("button",{name:"Pad Snare",exact:true}).click();
+ await page.waitForTimeout(500);
+ await drums.getByRole("button",{name:"Stop rythme",exact:false}).click();
+ await page.getByRole("button",{name:"Arrêter",exact:false}).click();
+ await expect(page.getByText("Prise sauvegardée avec les FX.",{exact:true})).toBeVisible({timeout:15000});
+ const downloaded=page.waitForEvent("download");await page.getByRole("button",{name:/Exporter /}).click();const file=await (await downloaded).path();expect(file).toBeTruthy();const bytes=await readFile(file!);
+ expect(bytes.toString("ascii",0,4)).toBe("RIFF");let peak=0;for(let i=44;i+2<bytes.length;i+=3)peak=Math.max(peak,Math.abs(bytes.readIntLE(i,3))/8388608);
+ expect(peak).toBeGreaterThan(.03);expect(peak).toBeLessThan(.8);
+ await page.reload();await drums.getByRole("button",{name:"Séquenceur",exact:true}).click();await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
+});
