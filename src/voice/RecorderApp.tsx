@@ -77,7 +77,7 @@ export default function RecorderApp(){
     if(midiOutput.current&&!outs.some(p=>p.id===midiOutput.current?.id)){disableThru();midiOutput.current=null;setMidiOut("");if(renderActive.current)requestStop("Sortie MIDI déconnectée.");}
    };access.onstatechange=refreshPorts;refreshPorts();
    const ins=Array.from(access.inputs.values()).filter(p=>p.state==="connected"),outs=Array.from(access.outputs.values()).filter(p=>p.state==="connected");
-   if(ins.length===1)await chooseMidiInput(ins[0].id);if(outs.length===1)await chooseMidiOutput(outs[0].id);notice(ins.length?"MIDI détecté. Sélectionne les ports si nécessaire.":"Aucun piano MIDI détecté.");
+   if(ins.length===1&&midiInput.current?.id!==ins[0].id)await chooseMidiInput(ins[0].id);if(outs.length===1&&midiOutput.current?.id!==outs[0].id)await chooseMidiOutput(outs[0].id);notice(midiInput.current?"MIDI connecté : "+(midiInput.current.name||"entrée active")+". Appuie sur la pédale centrale pour voir le signal.":ins.length?"Sélectionne une entrée MIDI, puis teste la pédale.":"Aucune entrée MIDI détectée. Vérifie le câble USB, le mode USB MIDI et les permissions du navigateur.");
   }catch(e){notice(audioError(e));}
  }
  async function chooseMidiInput(id:string){disableThru();footRef.current=false;setFootEnabled(false);setPedalSignal(null);setPedalDown(false);heldNotes.current.clear();heldControls.current.clear();const old=midiInput.current;if(old)old.onmidimessage=null;midiInput.current=null;setMidiIn("");try{const p=midiAccess.current?.inputs.get(id);if(!p)return;await p.open();midiInput.current=p;const stored=readPedal(id);pedalCCRef.current=stored===64||stored===67?66:stored;setPedalCC(pedalCCRef.current);p.onmidimessage=midiMessage;setMidiIn(id);}catch(e){notice(audioError(e));}}
@@ -100,7 +100,7 @@ export default function RecorderApp(){
    const result=authorize?await revealLoopDevices():await listLoopDevices();const d=found(result);notice(d?"Entrée audio détectée.":result.inputs.some(x=>x.label)?"Sélectionne manuellement l’entrée audio de ton instrument.":"Autorise l’accès audio pour identifier les entrées.");
   }catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
- function openSettings(){pedal.current?.cancel();setSettings(true);if(midiInput.current)setPedalSignal(null);if(!rack.current&&!operation.current)void discover();}
+ function openSettings(){pedal.current?.cancel();setSettings(true);if(midiInput.current){setPedalSignal(null);pedal.current?.reset();}if(!rack.current&&!operation.current)void discover();}
  async function connect(){
   if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);const e=++epoch.current;
   try{
@@ -170,7 +170,7 @@ export default function RecorderApp(){
  }
  async function rename(t:Recording){if(operation.current||state.current!=="idle")return;const name=prompt("Nom de la création",title(t));if(name===null)return;try{await renameRecording(t.id,name);await refresh();}catch(e){notice(audioError(e));}}
  async function backup(t:Recording){if(operation.current||state.current!=="idle")return;operation.current=true;setArchiveBusy(true);setBusy(true);try{const blob=await makeArchive(t);download(blob,"Pianow-"+t.id+".pianow");notice("Projet exporté : audio, MIDI, FX et samples.");}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);setArchiveBusy(false);}}
- async function restore(file?:File){if(!file||operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);setArchiveBusy(true);try{stopPlayer();const t=await importArchive(file);await refresh();notice("Création importée : "+title(t));}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);setArchiveBusy(false);}}
+ async function restore(file?:File){if(!file||operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);setArchiveBusy(true);try{stopPlayer();const t=await importArchive(file,!!release.current);await refresh();notice("Création importée : "+title(t));}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);setArchiveBusy(false);}}
  async function storage(persist=false){try{if(!navigator.storage?.estimate){setStorageInfo("Estimation indisponible.");return;}if(persist)await navigator.storage.persist?.();const e=await navigator.storage.estimate(),p=await navigator.storage.persisted?.();setStorageInfo("Stockage : "+Math.round((e.usage||0)/1048576)+" Mo utilisés · "+(p?"protégé par le navigateur":"non garanti")+" · conserve des sauvegardes externes.");}catch(e){notice(audioError(e));}}
  async function remove(t:Recording){if(operation.current||state.current!=="idle"||!confirm("Supprimer cette prise audio ?"))return;operation.current=true;setBusy(true);try{stopPlayer();await deleteRecording(t.id);await deleteScore(t.id);if(editId===t.id)setEditId("");await refresh();}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);}}
  useEffect(()=>{
@@ -187,7 +187,7 @@ export default function RecorderApp(){
    else if(state.current==="starting"&&!s.started&&now-s.last>2000){s.fault="Démarrage audio sans réponse.";dropAfter.current=true;requestStop(s.fault);}
    else if(state.current==="recording"&&now-s.last>2500){dropAfter.current=true;requestStop("Capture interrompue.");}
   },100);
-  const hidden=()=>{if(document.hidden){resumeThru.current=false;listen(false);if(thruRef.current){notice("Retour MIDI arrêté. Réactive-le dans Configuration ou rétablis Local Control ON.");if(session.current)session.current.score.midiComplete=false;}disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
+  const hidden=()=>{if(document.hidden){resumeThru.current=false;listen(false);heldNotes.current.clear();setPedalDown(false);if(thruRef.current){notice("Retour MIDI arrêté. Réactive-le dans Configuration ou rétablis Local Control ON.");if(session.current)session.current.score.midiComplete=false;}disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
   document.addEventListener("visibilitychange",hidden);
   const pagehide=()=>{if(session.current)requestStop("Page fermée.");else closeGraph();};window.addEventListener("pagehide",pagehide);
   return()=>{alive.current=false;++epoch.current;clearInterval(id);if(midiInput.current)midiInput.current.onmidimessage=null;if(midiAccess.current)midiAccess.current.onstatechange=null;document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",pagehide);const s=session.current;if(s&&!s.finishing)void finish(s,"Page fermée.");closeGraph();stopPlayer();void ctx.current?.close();};
