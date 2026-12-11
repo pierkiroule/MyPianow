@@ -8,7 +8,7 @@ import type {Recording} from "./recordingStore";
 import {download} from "../lib/wav";
 import DrumPad from "./DrumPad";
 import TakeEditor from "./TakeEditor";
-import {createScore,notesFromMidi,saveScore,deleteScore,FX_KEYS,PedalControl,pianoPanic,fxAt} from "./performance";
+import {createScore,notesFromMidi,saveScore,deleteScore,FX_KEYS,PedalControl,pianoPanic} from "./performance";
 import type {Score,MidiEvent} from "./performance";
 import {restoreDrums} from "./drumEngine";
 import {renderPerformance,selectPianoVoice} from "./performanceRender";
@@ -103,7 +103,7 @@ export default function RecorderApp(){
  async function finish(s:Session,reason="",expected?:number){
   if(s.finishing)return;s.finishing=true;renderStop.current?.();renderStop.current=null;change("stopping");await s.queue;
   const fault=s.fault||(expected!==undefined&&expected!==s.meta.frames?"Capture incomplète.":reason&&reason!=="Durée maximale atteinte"?reason:"");
-  try{if(s.meta.frames){await endRecording(s.meta,!!fault);const duration=s.meta.frames/s.meta.rate;if(s.render){await saveScore(s.meta.id,{...s.render,duration:s.render.duration});}else{s.score.duration=duration;const parsed=notesFromMidi(s.events,duration);s.score.notes=parsed.notes;s.score.controls=parsed.controls;s.score.drums=s.score.drums.filter(h=>h.at<=duration);if(fault)s.score.midiComplete=false;await saveScore(s.meta.id,s.score);}}else await deleteRecording(s.meta.id);notice(s.meta.frames?(fault?fault+" Audio déjà sauvegardé conservé.":"Prise sauvegardée avec les FX."):"Aucun bloc audio enregistré.");}
+  try{if(s.meta.frames){await endRecording(s.meta,!!fault);const duration=s.meta.frames/s.meta.rate;if(s.render&&!fault){await saveScore(s.meta.id,{...s.render,duration:s.render.duration});}else if(!s.render){s.score.duration=duration;const parsed=notesFromMidi(s.events,duration);s.score.notes=parsed.notes;s.score.controls=parsed.controls;s.score.drums=s.score.drums.filter(h=>h.at<=duration);if(fault)s.score.midiComplete=false;await saveScore(s.meta.id,s.score);}}else await deleteRecording(s.meta.id);notice(s.meta.frames?(fault?fault+" Audio déjà sauvegardé conservé.":"Prise sauvegardée avec les FX."):"Aucun bloc audio enregistré.");}
   catch(e){notice("Sauvegarde finale impossible : blocs déjà écrits conservés. "+audioError(e));}
   if(session.current===s)session.current=null;if(s.render){renderActive.current=false;setRendering(false);rack.current?.update(values.current,true);if(alive.current)setView("library");}
   if(dropAfter.current){dropAfter.current=false;closeGraph();}
@@ -142,7 +142,7 @@ export default function RecorderApp(){
    else if(state.current==="starting"&&!s.started&&now-s.last>2000){s.fault="Démarrage audio sans réponse.";dropAfter.current=true;requestStop(s.fault);}
    else if(state.current==="recording"&&now-s.last>2500){dropAfter.current=true;requestStop("Capture interrompue.");}
   },100);
-  const hidden=()=>{if(document.hidden){listen(false);disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
+  const hidden=()=>{if(document.hidden){listen(false);if(thruRef.current&&session.current)session.current.score.midiComplete=false;disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
   document.addEventListener("visibilitychange",hidden);
   const pagehide=()=>{if(session.current)requestStop("Page fermée.");else closeGraph();};window.addEventListener("pagehide",pagehide);
   return()=>{alive.current=false;++epoch.current;clearInterval(id);if(midiInput.current)midiInput.current.onmidimessage=null;if(midiAccess.current)midiAccess.current.onstatechange=null;document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",pagehide);const s=session.current;if(s&&!s.finishing)void finish(s,"Page fermée.");closeGraph();stopPlayer();void ctx.current?.close();};
@@ -185,7 +185,7 @@ export default function RecorderApp(){
  <div className="rec-fx-grid">{slider("felt","Feutré"," %")}{slider("reverb","Reverb"," %")}{slider("delay","Delay"," %")}{slider("width","Stéréo"," %")}{slider("ceiling","Limiteur"," dB")}</div></details></div>
  <div className="pianow-view" hidden={settings||view!=="rhythm"}>
  {recording&&<button className="rec-primary recording" disabled={mode!=="recording"} onClick={()=>requestStop()}>■ Arrêter · {clock(seconds)}</button>}
- <DrumPad rack={connected?rack.current:null} context={connected?ctx.current:null} recording={recording} locked={busy||mode==="starting"||mode==="stopping"} onNotice={notice} onSampleBusy={setSampleBusy} onSilence={()=>{listen(false);stopPlayer();}} onHit={drumHit} suspended={rendering||settings} onPlaying={setDrumPlaying}/></div>
+ <DrumPad rack={connected?rack.current:null} context={connected?ctx.current:null} recording={recording} locked={busy||mode==="starting"||mode==="stopping"} onNotice={notice} onSampleBusy={setSampleBusy} onSilence={()=>{listen(false);stopPlayer();}} onHit={drumHit} suspended={rendering||settings||!recording&&(view==="library"||view==="edit")} onPlaying={setDrumPlaying}/></div>
  <div className="pianow-view" hidden={settings||view!=="edit"}>
  {editId?<TakeEditor key={editId} id={editId} locked={locked} canRender={!!midiOut&&connected} onRender={renderEdited} onNotice={notice}/>:<section className="take-editor"><h2>Retoucher</h2><p>Choisis une improvisation dans Créations.</p><button onClick={()=>setView("library")}>Mes créations</button></section>}
  </div>
