@@ -2,8 +2,9 @@ import {DrumEngine,freshPattern} from "./drumEngine";
 import {fxAt,midiTimeline,pianoPanic} from "./performance";
 import type {Score} from "./performance";
 import type {LiveRack} from "./liveRack";
-export type VoiceChoice="cfx"|"bosendorfer"|"pop";
+export type VoiceChoice="native"|"cfx"|"bosendorfer"|"pop";
 export function selectPianoVoice(out:MIDIOutput,voice:VoiceChoice,channels:number[]){
+ if(voice==="native")return;
  for(const c of channels){out.send([176+c,0,108]);out.send([176+c,32,voice==="bosendorfer"?6:voice==="pop"?1:0]);out.send([192+c,voice==="pop"?1:0]);}
 }
 export function renderPerformance(ctx:AudioContext,rack:LiveRack,out:MIDIOutput,score:Score,voice:VoiceChoice,onDone:()=>void,onError:(s:string)=>void){
