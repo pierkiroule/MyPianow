@@ -7,25 +7,62 @@ import {beginRecording,appendRecording,endRecording,recordings,recordingWav,dele
 import type {Recording} from "./recordingStore";
 import {download} from "../lib/wav";
 import DrumPad from "./DrumPad";
+import TakeEditor from "./TakeEditor";
+import {createScore,notesFromMidi,saveScore,deleteScore,FX_KEYS,PedalControl,pianoPanic,fxAt} from "./performance";
+import type {Score,MidiEvent} from "./performance";
+import {restoreDrums} from "./drumEngine";
+import {renderPerformance,selectPianoVoice} from "./performanceRender";
+import type {VoiceChoice} from "./performanceRender";
+import {encodeMp3} from "../lib/mp3";
 import "./voice.css";
 type Mode="idle"|"starting"|"recording"|"stopping";
-type Session={meta:Recording;queue:Promise<void>;pending:number;started:boolean;finishing:boolean;fault:string;last:number;requested:number;frames:number};
+type Session={meta:Recording;queue:Promise<void>;pending:number;started:boolean;finishing:boolean;fault:string;last:number;requested:number;frames:number;score:Score;events:MidiEvent[];render?:Score;origin:number};
 const MAX_SECONDS=180;
+const carousel=[{name:"Égaliseur",keys:["bass","mid","treble"],target:[2,-1,-2]},{name:"Feutré",keys:["felt"],target:[65]},{name:"Reverb",keys:["reverb"],target:[35]},{name:"Delay",keys:["delay"],target:[30]},{name:"Stéréo",keys:["width"],target:[130]},{name:"Limiteur",keys:["ceiling"],target:[-6]}] as const;
+type View="play"|"rhythm"|"edit"|"library";
 function clock(seconds:number){const s=Math.max(0,Math.floor(seconds));return Math.floor(s/60).toString().padStart(2,"0")+":"+(s%60).toString().padStart(2,"0");}
 function loadFx(){try{return cleanFx(JSON.parse(localStorage.getItem("pianow-recorder-fx-v1")||"{}"));}catch{return neutral();}}
 function db(value:number){return value>.001?(20*Math.log10(value)).toFixed(1)+" dBFS":"−∞ dBFS";}
 function title(t:Recording){return new Date(t.created).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});}
 export default function RecorderApp(){
  const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0),[rawPeak,setRawPeak]=useState(0),[reduction,setReduction]=useState(0),[sampleBusy,setSampleBusy]=useState(false);
+ const [view,setView]=useState<View>("play"),[editId,setEditId]=useState(""),[selectedFx,setSelectedFx]=useState(2),[drumPlaying,setDrumPlaying]=useState(false),[midiInputs,setMidiInputs]=useState<MIDIInput[]>([]),[midiOutputs,setMidiOutputs]=useState<MIDIOutput[]>([]),[midiIn,setMidiIn]=useState(""),[midiOut,setMidiOut]=useState(""),[thru,setThru]=useState(false),[voice,setVoice]=useState<VoiceChoice>("cfx"),[rendering,setRendering]=useState(false),[trace,setTrace]=useState<{at:number;pitch:number;velocity:number}[]>([]);
  const [devices,setDevices]=useState<MediaDeviceInfo[]>([]),[device,setDevice]=useState(""),[outputs,setOutputs]=useState<MediaDeviceInfo[]>([]),[sink,setSink]=useState(""),[permission,setPermission]=useState(false),[monitor,setMonitor]=useState(false),[takes,setTakes]=useState<Recording[]>([]),[player,setPlayer]=useState<{id:string;url:string}|null>(null);
  const ctx=useRef<AudioContext|null>(null),rack=useRef<LiveRack|null>(null),input=useRef<MediaStreamAudioSourceNode|null>(null),stream=useRef<MediaStream|null>(null),release=useRef<(()=>void)|null>(null),session=useRef<Session|null>(null),values=useRef(fx),state=useRef<Mode>("idle"),alive=useRef(true),operation=useRef(false),playerRef=useRef<HTMLAudioElement|null>(null),urlRef=useRef(""),epoch=useRef(0),chosen=useRef(""),monitoring=useRef(false),takeStart=useRef(0),meter=useRef(new Float32Array(2048)),rawHold=useRef({peak:0,time:0}),dropAfter=useRef(false);
+ const midiAccess=useRef<MIDIAccess|null>(null),midiInput=useRef<MIDIInput|null>(null),midiOutput=useRef<MIDIOutput|null>(null),thruRef=useRef(false),voiceRef=useRef<VoiceChoice>("cfx"),fxIndex=useRef(2),pedal=useRef<PedalControl|null>(null),renderStop=useRef<(()=>void)|null>(null),renderActive=useRef(false),traceRef=useRef<{at:number;pitch:number;velocity:number}[]>([]),fxMemory=useRef(new Map<number,number[]>());
+ function selectFx(i:number){fxIndex.current=(i+carousel.length)%carousel.length;setSelectedFx(fxIndex.current);}
+ function toggleSelected(){const i=fxIndex.current,e=carousel[i],base=neutral(),current=values.current;const active=e.keys.some(k=>Math.abs(current[k]-base[k])>.01);if(active)fxMemory.current.set(i,e.keys.map(k=>current[k]));const target=fxMemory.current.get(i)||e.target;const next={...current};e.keys.forEach((k,j)=>{next[k]=active?base[k]:target[j];});applyFx(next);}
+ if(!pedal.current)pedal.current=new PedalControl(()=>selectFx(fxIndex.current+1),()=>{if(!renderActive.current)toggleSelected();});
+ function midiMessage(e:MIDIMessageEvent){const data=Array.from(e.data||[]),[s,p,v]=data,kind=s&240;if(data.length<2||s<128||s>=240||![128,144,176,192,224].includes(kind))return;if(renderActive.current)return;
+  if(kind===176&&p===66&&thruRef.current){pedal.current?.handle(v);return;}
+  if(kind===176&&p>=120)return;
+  if(thruRef.current){try{midiOutput.current?.send(data);}catch{disableThru();notice("Retour MIDI interrompu. Rétablis Local Control ON.");}}
+  const take=session.current,a=ctx.current,at=a?.currentTime||0;
+  if(take&&take.started&&!take.finishing&&!take.render){take.events.push({at:Math.max(0,at-take.origin),data});}
+  if(kind===144&&v>0){traceRef.current=[...traceRef.current.filter(n=>at-n.at<12).slice(-80),{at,pitch:p,velocity:v}];setTrace(traceRef.current);}
+ }
+ function disableThru(){pedal.current?.reset();if(thruRef.current)pianoPanic(midiOutput.current);thruRef.current=false;setThru(false);}
+ async function midiConnect(){
+  try{if(!navigator.requestMIDIAccess)throw Error("Web MIDI indisponible dans ce navigateur.");const access=await navigator.requestMIDIAccess({sysex:false});if(!alive.current)return;midiAccess.current=access;
+   const refreshPorts=()=>{const ins=Array.from(access.inputs.values()).filter(p=>p.state==="connected"),outs=Array.from(access.outputs.values()).filter(p=>p.state==="connected");setMidiInputs(ins);setMidiOutputs(outs);
+    if(midiInput.current&&!ins.some(p=>p.id===midiInput.current?.id)){midiInput.current.onmidimessage=null;midiInput.current=null;setMidiIn("");if(session.current)session.current.score.midiComplete=false;disableThru();notice("Entrée MIDI déconnectée.");}
+    if(midiOutput.current&&!outs.some(p=>p.id===midiOutput.current?.id)){disableThru();midiOutput.current=null;setMidiOut("");if(renderActive.current)requestStop("Sortie MIDI déconnectée.");}
+   };access.onstatechange=refreshPorts;refreshPorts();
+   const ins=Array.from(access.inputs.values()).filter(p=>p.state==="connected"),outs=Array.from(access.outputs.values()).filter(p=>p.state==="connected");
+   if(ins.length===1)await chooseMidiInput(ins[0].id);if(outs.length===1)await chooseMidiOutput(outs[0].id);notice(ins.length?"MIDI détecté. Sélectionne les ports si nécessaire.":"Aucun piano MIDI détecté.");
+  }catch(e){notice(audioError(e));}
+ }
+ async function chooseMidiInput(id:string){disableThru();const old=midiInput.current;if(old)old.onmidimessage=null;midiInput.current=null;setMidiIn("");try{const p=midiAccess.current?.inputs.get(id);if(!p)return;await p.open();midiInput.current=p;p.onmidimessage=midiMessage;setMidiIn(id);}catch(e){notice(audioError(e));}}
+ async function chooseMidiOutput(id:string){disableThru();midiOutput.current=null;setMidiOut("");try{const p=midiAccess.current?.outputs.get(id);if(!p)return;await p.open();midiOutput.current=p;setMidiOut(id);}catch(e){notice(audioError(e));}}
+ function enableThru(on:boolean){if(!on){disableThru();notice("Retour MIDI arrêté. Rétablis Local Control ON sur le piano.");return;}const out=midiOutput.current;if(!midiInput.current||!out){notice("Connecte les deux ports MIDI.");return;}if(!confirm("Vérifie sur le Yamaha : Local Control OFF et Audio Loopback OFF. Le MIDI est renvoyé vers le piano, sauf la pédale centrale. Continuer ?"))return;try{selectPianoVoice(out,voiceRef.current,[0]);thruRef.current=true;setThru(true);notice("Pédale centrale active : court = suivant, long = FX.");}catch(e){notice(audioError(e));}}
+ function drumHit(slot:number,at:number,volume:number){const s=session.current;if(s?.started&&!s.finishing&&!s.render)s.score.drums.push({id:crypto.randomUUID(),at:Math.max(0,at-s.origin),slot,volume});}
  function change(m:Mode){state.current=m;if(alive.current)setMode(m);}
  function notice(s:string){if(alive.current)setStatus(s);}
  async function refresh(){try{const list=await recordings();if(alive.current)setTakes(list);}catch(e){notice(audioError(e));}}
  function stopPlayer(){playerRef.current?.pause();if(urlRef.current)URL.revokeObjectURL(urlRef.current);urlRef.current="";if(alive.current)setPlayer(null);}
  function listen(on:boolean){monitoring.current=on;rack.current?.monitoring(on);if(alive.current)setMonitor(on);}
  function closeGraph(){
-  listen(false);const st=stream.current;stream.current=null;st?.getTracks().forEach(t=>t.stop());input.current?.disconnect();input.current=null;rack.current?.dispose();rack.current=null;release.current?.();release.current=null;
+  renderStop.current?.();renderStop.current=null;disableThru();listen(false);const st=stream.current;stream.current=null;st?.getTracks().forEach(t=>t.stop());input.current?.disconnect();input.current=null;rack.current?.dispose();rack.current=null;release.current?.();release.current=null;
   if(alive.current){setConnected(false);setPeak(0);setRawPeak(0);setReduction(0);rawHold.current={peak:0,time:0};}
  }
  async function ready(){if(!ctx.current||ctx.current.state==="closed")ctx.current=new AudioContext({latencyHint:"interactive"});const a=ctx.current;if(a.state!=="running")await a.resume();if(a.state!=="running")throw Error("Moteur audio suspendu.");return a;}
@@ -54,42 +91,44 @@ export default function RecorderApp(){
   }catch(e){closeGraph();notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
  async function route(id:string){if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);listen(false);try{const a=await ready() as AudioContext&{setSinkId?:(s:string)=>Promise<void>};if(!a.setSinkId)throw Error("Android gère la sortie audio dans les réglages système.");await a.setSinkId(id);setSink(id);}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);}}
- function update(k:keyof LiveFx,v:number){const next=cleanFx({...values.current,[k]:v});values.current=next;setFx(next);rack.current?.update(next);try{localStorage.setItem("pianow-recorder-fx-v1",JSON.stringify(next));}catch{/* session only */}}
- function reset(){const next=neutral();values.current=next;setFx(next);rack.current?.update(next);try{localStorage.setItem("pianow-recorder-fx-v1",JSON.stringify(next));}catch{}}
- function receive(r:LiveRack,data:{id:string;started?:boolean;channels?:Float32Array[];done?:boolean;reason?:string;frames?:number}){
+ function applyFx(next:LiveFx){if(renderActive.current)return;const previous=values.current;next=cleanFx(next);values.current=next;setFx(next);rack.current?.update(next);const s=session.current;if(s?.started&&!s.finishing&&!s.render){const at=Math.max(0,(ctx.current?.currentTime||0)-s.origin);for(const k of FX_KEYS)if(previous[k]!==next[k]){const points=s.score.fx[k];if(points.length>1&&at-points.at(-1)!.at<.04)points.pop();const last=points.at(-1)!;if(at-last.at>.05)points.push({at:Math.max(last.at,at-.04),value:previous[k]});points.push({at,value:next[k]});}}try{localStorage.setItem("pianow-recorder-fx-v1",JSON.stringify(next));}catch{/* session only */}}
+ function update(k:keyof LiveFx,v:number){applyFx({...values.current,[k]:v});}
+ function reset(){applyFx(neutral());}
+ function receive(r:LiveRack,data:{id:string;started?:boolean;at?:number;channels?:Float32Array[];done?:boolean;reason?:string;frames?:number}){
   const s=session.current;if(rack.current!==r||!s||s.meta.id!==data.id||s.finishing)return;s.last=performance.now();
-  if(data.started){s.started=true;takeStart.current=ctx.current?.currentTime||0;if(state.current==="starting"){change("recording");notice("Enregistrement du son avec les FX.");}}
+  if(data.started){s.started=true;s.origin=Number.isFinite(data.at)?data.at!:ctx.current?.currentTime||0;takeStart.current=s.origin;if(state.current==="starting"){change("recording");notice(s.render?"Rendu Yamaha en cours…":"Enregistrement du son avec les FX.");if(s.render){try{const a=ctx.current,out=midiOutput.current;if(!a||!out)throw Error("Sortie MIDI indisponible.");renderStop.current=renderPerformance(a,r,out,s.render,voiceRef.current,()=>requestStop(),err=>requestStop(err));}catch(e){requestStop(audioError(e));}}else for(const k of FX_KEYS)s.score.fx[k]=[{at:0,value:values.current[k]}];}}
   if(data.channels){const block=data.channels;s.frames+=block[0]?.length||0;s.pending++;s.queue=s.queue.then(async()=>{if(!s.fault||s.fault!=="Stockage indisponible.")s.meta=await appendRecording(s.meta,block);}).catch(()=>{s.fault="Stockage indisponible.";requestStop(s.fault);}).finally(()=>s.pending--);if(s.pending>40&&!s.fault){s.fault="Stockage trop lent.";requestStop(s.fault);}}
   if(data.done)void finish(s,data.reason||"",data.frames);
  }
  async function finish(s:Session,reason="",expected?:number){
-  if(s.finishing)return;s.finishing=true;change("stopping");await s.queue;
+  if(s.finishing)return;s.finishing=true;renderStop.current?.();renderStop.current=null;change("stopping");await s.queue;
   const fault=s.fault||(expected!==undefined&&expected!==s.meta.frames?"Capture incomplète.":reason&&reason!=="Durée maximale atteinte"?reason:"");
-  try{if(s.meta.frames)await endRecording(s.meta,!!fault);else await deleteRecording(s.meta.id);notice(s.meta.frames?(fault?fault+" Audio déjà sauvegardé conservé.":"Prise sauvegardée avec les FX."):"Aucun bloc audio enregistré.");}
+  try{if(s.meta.frames){await endRecording(s.meta,!!fault);const duration=s.meta.frames/s.meta.rate;if(s.render){await saveScore(s.meta.id,{...s.render,duration:s.render.duration});}else{s.score.duration=duration;const parsed=notesFromMidi(s.events,duration);s.score.notes=parsed.notes;s.score.controls=parsed.controls;s.score.drums=s.score.drums.filter(h=>h.at<=duration);if(fault)s.score.midiComplete=false;await saveScore(s.meta.id,s.score);}}else await deleteRecording(s.meta.id);notice(s.meta.frames?(fault?fault+" Audio déjà sauvegardé conservé.":"Prise sauvegardée avec les FX."):"Aucun bloc audio enregistré.");}
   catch(e){notice("Sauvegarde finale impossible : blocs déjà écrits conservés. "+audioError(e));}
-  if(session.current===s)session.current=null;
+  if(session.current===s)session.current=null;if(s.render){renderActive.current=false;setRendering(false);rack.current?.update(values.current,true);if(alive.current)setView("library");}
   if(dropAfter.current){dropAfter.current=false;closeGraph();}
   change("idle");if(alive.current)setSeconds(s.meta.frames/s.meta.rate);void refresh();
  }
  function requestStop(reason=""){
   const s=session.current;if(!s||s.finishing)return;if(reason&&!s.fault)s.fault=reason;
-  if(state.current!=="stopping"){change("stopping");s.requested=performance.now();rack.current?.output.port.postMessage({type:"stop",id:s.meta.id,reason});}
+  if(state.current!=="stopping"){if(s.render){renderStop.current?.();renderStop.current=null;}change("stopping");s.requested=performance.now();rack.current?.output.port.postMessage({type:"stop",id:s.meta.id,reason});}
  }
  function interrupt(reason:string){listen(false);if(session.current){dropAfter.current=true;requestStop(reason);}else{++epoch.current;closeGraph();notice(reason);}}
- async function start(){
+ async function start(render?:Score){
   if(operation.current||sampleBusy||state.current!=="idle")return;if(!rack.current||!stream.current){openSettings();return;}
-  operation.current=true;change("starting");setSeconds(0);const e=epoch.current;
+  operation.current=true;change("starting");setSeconds(0);const e=epoch.current;if(render){renderActive.current=true;setRendering(true);setView("play");listen(false);disableThru();}
   try{
    stopPlayer();const a=await ready(),r=rack.current;if(!r||!stream.current||e!==epoch.current)throw Error("Reconnecte le piano.");
-   const meta=await beginRecording(a.sampleRate,stream.current.getAudioTracks()[0]?.label||"USB");
+   const kit=render?{samples:render.samples}:await restoreDrums();const meta=await beginRecording(a.sampleRate,stream.current.getAudioTracks()[0]?.label||"USB");
    if(!alive.current||e!==epoch.current||rack.current!==r||document.hidden){await deleteRecording(meta.id);throw Error("Enregistrement annulé.");}
-   session.current={meta,queue:Promise.resolve(),pending:0,started:false,finishing:false,fault:"",last:performance.now(),requested:0,frames:0};r.output.port.postMessage({type:"start",id:meta.id});notice("Démarrage…");
-  }catch(e){change("idle");notice(audioError(e));}finally{operation.current=false;}
+   session.current={meta,queue:Promise.resolve(),pending:0,started:false,finishing:false,fault:"",last:performance.now(),requested:0,frames:0,score:createScore(values.current,kit.samples,!!midiInput.current),events:[],render,origin:0};r.output.port.postMessage({type:"start",id:meta.id});notice("Démarrage…");
+  }catch(e){renderActive.current=false;setRendering(false);change("idle");notice(audioError(e));}finally{operation.current=false;}
  }
- async function file(t:Recording,play:boolean){
-  if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);try{listen(false);stopPlayer();const blob=await recordingWav(t);if(!alive.current)return;if(play){const url=URL.createObjectURL(blob);urlRef.current=url;setPlayer({id:t.id,url});notice("Écoute de la prise enregistrée.");}else download(blob,"Pianow-"+new Date(t.created).toISOString().replace(/[:.]/g,"-")+".wav");}catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
+ function renderEdited(score:Score){if(!midiOutput.current||!rack.current||!score.midiComplete||score.duration>178){notice("Rendu : connexion audio et MIDI requise, durée maximale 178 s.");return;}if(!confirm("Le Yamaha va rejouer la version retouchée en temps réel. Audio Loopback OFF, Local Control OFF, et voix choisie dans Configuration. Ne joue pas pendant le rendu. L’original restera intact."))return;void start(structuredClone(score));}
+ async function file(t:Recording,play:boolean,format:"wav"|"mp3"="wav"){
+  if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);try{listen(false);stopPlayer();const blob=await recordingWav(t);if(!alive.current)return;if(play){const url=URL.createObjectURL(blob);urlRef.current=url;setPlayer({id:t.id,url});notice("Écoute de la prise enregistrée.");}else {const name="Pianow-"+new Date(t.created).toISOString().replace(/[:.]/g,"-");if(format==="mp3"){notice("Encodage MP3…");const a=new OfflineAudioContext(2,1,t.rate),b=await a.decodeAudioData(await blob.arrayBuffer());const mp3=await encodeMp3({rate:b.sampleRate,channels:Array.from({length:Math.min(2,b.numberOfChannels)},(_,i)=>b.getChannelData(i))});download(mp3,name+".mp3");notice("MP3 exporté.");}else download(blob,name+".wav");}}catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
- async function remove(t:Recording){if(operation.current||state.current!=="idle"||!confirm("Supprimer cette prise audio ?"))return;operation.current=true;setBusy(true);try{stopPlayer();await deleteRecording(t.id);await refresh();}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);}}
+ async function remove(t:Recording){if(operation.current||state.current!=="idle"||!confirm("Supprimer cette prise audio ?"))return;operation.current=true;setBusy(true);try{stopPlayer();await deleteRecording(t.id);await deleteScore(t.id);await refresh();}catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);}}
  useEffect(()=>{
   alive.current=true;void refresh();
   const id=window.setInterval(()=>{
@@ -103,16 +142,16 @@ export default function RecorderApp(){
    else if(state.current==="starting"&&!s.started&&now-s.last>2000){s.fault="Démarrage audio sans réponse.";dropAfter.current=true;requestStop(s.fault);}
    else if(state.current==="recording"&&now-s.last>2500){dropAfter.current=true;requestStop("Capture interrompue.");}
   },100);
-  const hidden=()=>{if(document.hidden){listen(false);if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
+  const hidden=()=>{if(document.hidden){listen(false);disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
   document.addEventListener("visibilitychange",hidden);
   const pagehide=()=>{if(session.current)requestStop("Page fermée.");else closeGraph();};window.addEventListener("pagehide",pagehide);
-  return()=>{alive.current=false;++epoch.current;clearInterval(id);document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",pagehide);const s=session.current;if(s&&!s.finishing)void finish(s,"Page fermée.");closeGraph();stopPlayer();void ctx.current?.close();};
+  return()=>{alive.current=false;++epoch.current;clearInterval(id);if(midiInput.current)midiInput.current.onmidimessage=null;if(midiAccess.current)midiAccess.current.onstatechange=null;document.removeEventListener("visibilitychange",hidden);window.removeEventListener("pagehide",pagehide);const s=session.current;if(s&&!s.finishing)void finish(s,"Page fermée.");closeGraph();stopPlayer();void ctx.current?.close();};
  },[]);
- useEffect(()=>{if(mode==="idle"||!navigator.wakeLock)return;let valid=true,lock:WakeLockSentinel|undefined;void navigator.wakeLock.request("screen").then(l=>{if(valid)lock=l;else void l.release();}).catch(()=>{});return()=>{valid=false;void lock?.release().catch(()=>{});};},[mode==="idle"]);
+ useEffect(()=>{if(mode==="idle"&&!thru||!navigator.wakeLock)return;let valid=true,lock:WakeLockSentinel|undefined;void navigator.wakeLock.request("screen").then(l=>{if(valid)lock=l;else void l.release();}).catch(()=>{});return()=>{valid=false;void lock?.release().catch(()=>{});};},[mode==="idle",thru]);
  const recording=mode!=="idle",locked=recording||busy||sampleBusy;
- function slider(k:keyof LiveFx,label:string,suffix:string){return <label className="rec-slider" key={k}><span>{label}<strong>{fx[k]>0&&suffix===" dB"?"+":""}{fx[k]}{suffix}</strong></span><input aria-label={label} type="range" min={limits[k][0]} max={limits[k][1]} step={1} value={fx[k]} onChange={e=>update(k,+e.target.value)}/></label>;}
+ function slider(k:keyof LiveFx,label:string,suffix:string){return <label className="rec-slider" key={k}><span>{label}<strong>{fx[k]>0&&suffix===" dB"?"+":""}{fx[k]}{suffix}</strong></span><input aria-label={label} type="range" min={limits[k][0]} max={limits[k][1]} step={1} value={fx[k]} disabled={rendering} onChange={e=>update(k,+e.target.value)}/></label>;}
  return <main className="voice-studio simple-studio recorder-studio">
- <header><div><h1>Pianow <i>•°</i></h1><p>Enregistreur audio USB</p></div><button className="gear" aria-label="Configuration USB" aria-expanded={settings} disabled={locked} onClick={()=>settings?setSettings(false):openSettings()}>⚙</button></header>
+ <header><div><h1>Pianow <i>•°</i></h1><p>Enregistreur audio USB {midiIn?"· MIDI":""}</p></div><button className="gear" aria-label="Configuration USB" aria-expanded={settings} disabled={locked} onClick={()=>settings?setSettings(false):openSettings()}>⚙</button></header>
  {settings?<section className="voice-settings mobile-config"><div className="section-head"><h2>Mon piano</h2><button onClick={()=>setSettings(false)}>Fermer</button></div>
  <button className="usb-connect" disabled={locked} onClick={()=>void connect()}>{busy?"Connexion…":connected?"Reconnecter le piano":"Connecter audio USB"}</button>
  {devices.length>1&&<select aria-label="Entrée audio USB" disabled={locked} value={device} onChange={e=>{closeGraph();chosen.current=e.target.value;setDevice(chosen.current);}}>{devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}</select>}
@@ -120,20 +159,38 @@ export default function RecorderApp(){
  {!connected&&<button disabled={locked} onClick={()=>void discover()}>Détecter le piano USB</button>}
  <p role="status">{status}</p>
  <label>Sortie audio<select aria-label="Sortie audio" value={sink} disabled={locked} onChange={e=>void route(e.target.value)}><option value="">Sortie système</option>{outputs.filter(d=>d.deviceId&&d.deviceId!=="default").map(d=><option key={d.deviceId} value={d.deviceId}>{d.label||"Sortie audio"}</option>)}</select></label>
- <button className="config-done" disabled={!connected||busy} onClick={()=>setSettings(false)}>Prêt à jouer</button>
- </section>:<>
+ <h3>MIDI</h3><button disabled={locked} onClick={()=>void midiConnect()}>Détecter MIDI</button>
+ <label>Entrée MIDI<select aria-label="Entrée MIDI" value={midiIn} onChange={e=>void chooseMidiInput(e.target.value)}><option value="">Aucune</option>{midiInputs.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label>
+ <label>Sortie MIDI<select aria-label="Sortie MIDI" value={midiOut} onChange={e=>void chooseMidiOutput(e.target.value)}><option value="">Aucune</option>{midiOutputs.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label>
+ <label>Voix Yamaha<select aria-label="Voix Yamaha" value={voice} onChange={e=>{disableThru();voiceRef.current=e.target.value as VoiceChoice;setVoice(voiceRef.current);}}><option value="cfx">CFX Grand</option><option value="bosendorfer">Bösendorfer</option><option value="pop">Pop Grand</option></select></label>
+ <label className="rec-monitor"><input type="checkbox" checked={thru} disabled={!midiIn||!midiOut||!connected} onChange={e=>enableThru(e.target.checked)}/>Retour MIDI · pédale centrale</label>
+ <p>Pour cette fonction : Local Control OFF, Audio Loopback OFF. Sans retour MIDI, garde Local Control ON.</p>
+ <button className="config-done" disabled={!connected||busy} onClick={()=>{setSettings(false);setView("play");}}>Prêt à jouer</button>
+ </section>:null}
+ <div className="pianow-view" hidden={settings||view!=="play"}>
  <section className="record-panel"><div className="record-top"><span className={connected?"connection-dot on":"connection-dot"}/><span>{connected?"USB connecté":"Piano non connecté"}</span><span className="rec-spacer"/><span>{ctx.current?.sampleRate?Math.round(ctx.current.sampleRate/1000*10)/10+" kHz":""}</span></div>
  <div className={"record-clock "+(mode==="recording"?"live":"")}>{clock(seconds)}</div>
- <div className="rec-levels"><div><span>Entrée USB</span><strong>{connected?db(rawPeak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau USB brut" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(rawPeak*100))}><span style={{width:Math.min(100,Math.sqrt(rawPeak)*100)+"%",background:rawPeak>=.985?"#e58d83":undefined}}/></div><div><span>Sortie enregistrée</span><strong>{connected?db(peak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau audio traité" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(peak*100))}><span style={{width:Math.min(100,Math.sqrt(peak)*100)+"%"}}/></div>{slider("inputDb","Gain d’entrée"," dB")}{rawPeak>=.985&&<p className="rec-warning">Entrée USB proche de la saturation. Baisse le niveau envoyé par le piano : le gain de l’app ne peut pas réparer un signal déjà écrêté.</p>}{reduction>3&&<p className="rec-warning">Limiteur actif : −{reduction.toFixed(1)} dB. Baisse le gain d’entrée pour préserver la dynamique.</p>}</div>
+ <details className="rec-diagnostics"><summary>Niveaux audio</summary><div className="rec-levels"><div><span>Entrée USB</span><strong>{connected?db(rawPeak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau USB brut" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(rawPeak*100))}><span style={{width:Math.min(100,Math.sqrt(rawPeak)*100)+"%",background:rawPeak>=.985?"#e58d83":undefined}}/></div><div><span>Sortie enregistrée</span><strong>{connected?db(peak):"—"}</strong></div><div className="rec-meter" role="meter" aria-label="Niveau audio traité" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(peak*100))}><span style={{width:Math.min(100,Math.sqrt(peak)*100)+"%"}}/></div>{slider("inputDb","Gain d’entrée"," dB")}{rawPeak>=.985&&<p className="rec-warning">Entrée USB proche de la saturation. Baisse le niveau envoyé par le piano : le gain de l’app ne peut pas réparer un signal déjà écrêté.</p>}{reduction>3&&<p className="rec-warning">Limiteur actif : −{reduction.toFixed(1)} dB. Baisse le gain d’entrée pour préserver la dynamique.</p>}</div></details>
  <button className={"rec-primary "+(recording?"recording":"")} disabled={busy||sampleBusy||mode==="starting"||mode==="stopping"} onClick={()=>recording?requestStop():void start()}>{mode==="recording"?"■ Arrêter":mode==="stopping"?"Sauvegarde…":mode==="starting"?"Démarrage…":connected?"● Enregistrer":"Connecter le piano"}</button>
  <label className="rec-monitor"><input type="checkbox" checked={monitor} disabled={!connected||busy||sampleBusy} onChange={e=>{if(e.target.checked){if(!confirm("Désactive Audio Loopback sur le Yamaha. Utilise de préférence un casque sur la sortie audio pour éviter le double son. Activer le retour traité ?"))return;stopPlayer();}listen(e.target.checked);}}/>Écouter le son traité</label>
- <p className="rec-caption">Piano + FX + rythme enregistrés ensemble. Durée max. 3 min.</p></section>
- <section className="rec-fx"><div className="section-head"><h2>Effets en direct</h2><button onClick={reset}>Naturel</button></div>
+ <p className="rec-caption">{rendering?"Rendu Yamaha · ne joue pas pendant la lecture.":drumPlaying?"Rythme en cours · intégré à la prise":"Piano + FX + rythme · 3 min maximum"}</p></section>
+ <section className="pianow-performance"><div className="section-head"><h2>Effets en direct</h2><button disabled={rendering} onClick={reset}>Naturel</button></div>
+ <div className="fx-carousel"><button aria-label="Effet précédent" disabled={rendering} onClick={()=>selectFx(selectedFx-1)}>‹</button><button className={"fx-focus "+(carousel[selectedFx].keys.some(k=>Math.abs(fx[k]-neutral()[k])>.01)?"active":"")} disabled={rendering} onClick={toggleSelected}><strong>{carousel[selectedFx].name}</strong><small>{carousel[selectedFx].keys.some(k=>Math.abs(fx[k]-neutral()[k])>.01)?"Actif":"Inactif"}</small></button><button aria-label="Effet suivant" disabled={rendering} onClick={()=>selectFx(selectedFx+1)}>›</button></div>
+ <div className="fx-dots">{carousel.map((e,i)=><button aria-label={e.name+" sélectionner"} aria-pressed={i===selectedFx} key={e.name} onClick={()=>selectFx(i)} disabled={rendering}/>)}</div>
+ <p className="rec-caption">{thru?"Pédale centrale : court → suivant · long → activer/désactiver":"Pilotage au doigt · active le retour MIDI dans Configuration pour le pied."}</p>
+ {midiIn&&<svg className="live-note-trace" viewBox="0 0 320 54" aria-label="Trace MIDI récente">{trace.map((n,i)=><rect key={i} x={Math.max(0,310-(trace.at(-1)!.at-n.at)*25)} y={Math.max(0,Math.min(48,(90-n.pitch)*.8))} width="6" height="4" rx="1.5" fill="#a9d9b5" opacity={.35+n.velocity/200}/>)}</svg>}
+ </section>
+ <details className="rec-fx"><summary>Dosage des effets</summary>
  <div className="rec-eq"><h3>Égaliseur</h3>{slider("bass","Graves"," dB")}{slider("mid","Médiums"," dB")}{slider("treble","Aigus"," dB")}</div>
- <div className="rec-fx-grid">{slider("felt","Feutré"," %")}{slider("reverb","Reverb"," %")}{slider("delay","Delay"," %")}{slider("width","Stéréo"," %")}{slider("ceiling","Limiteur"," dB")}</div></section>
- <DrumPad rack={connected?rack.current:null} context={connected?ctx.current:null} recording={recording} locked={busy||mode==="starting"||mode==="stopping"} onNotice={notice} onSampleBusy={setSampleBusy} onSilence={()=>{listen(false);stopPlayer();}}/>
- <p role="status" className="voice-status">{status}</p>
- {takes.length>0&&<section className="rec-takes"><h2>Mes prises</h2>{takes.map(t=><article key={t.id}><div><strong>{title(t)}</strong><small>{clock(t.frames/t.rate)} · WAV 24 bits{t.status!=="ready"?" · partielle":""}</small></div><button disabled={locked} aria-label={"Écouter "+title(t)} onClick={()=>void file(t,true)}>▶</button><button disabled={locked} aria-label={"Exporter "+title(t)} onClick={()=>void file(t,false)}>WAV</button><button disabled={locked} aria-label={"Supprimer "+title(t)} onClick={()=>void remove(t)}>×</button></article>)}{player&&<audio key={player.id} ref={playerRef} controls autoPlay src={player.url}/>}</section>}
- </>}
+ <div className="rec-fx-grid">{slider("felt","Feutré"," %")}{slider("reverb","Reverb"," %")}{slider("delay","Delay"," %")}{slider("width","Stéréo"," %")}{slider("ceiling","Limiteur"," dB")}</div></details></div>
+ <div className="pianow-view" hidden={settings||view!=="rhythm"}>
+ {recording&&<button className="rec-primary recording" disabled={mode!=="recording"} onClick={()=>requestStop()}>■ Arrêter · {clock(seconds)}</button>}
+ <DrumPad rack={connected?rack.current:null} context={connected?ctx.current:null} recording={recording} locked={busy||mode==="starting"||mode==="stopping"} onNotice={notice} onSampleBusy={setSampleBusy} onSilence={()=>{listen(false);stopPlayer();}} onHit={drumHit} suspended={rendering||settings} onPlaying={setDrumPlaying}/></div>
+ <div className="pianow-view" hidden={settings||view!=="edit"}>
+ {editId?<TakeEditor key={editId} id={editId} locked={locked} canRender={!!midiOut&&connected} onRender={renderEdited} onNotice={notice}/>:<section className="take-editor"><h2>Retoucher</h2><p>Choisis une improvisation dans Créations.</p><button onClick={()=>setView("library")}>Mes créations</button></section>}
+ </div>
+ <div className="pianow-view" hidden={settings||view!=="library"}><section className="rec-takes"><h2>Mes créations</h2>{!takes.length&&<p>Enregistre ta première improvisation.</p>}{takes.map(t=><article key={t.id}><div><strong>{title(t)}</strong><small>{clock(t.frames/t.rate)} · WAV 24 bits{t.status!=="ready"?" · partielle":""}</small></div><div className="creation-actions"><button disabled={locked} aria-label={"Écouter "+title(t)} onClick={()=>void file(t,true)}>▶</button><button disabled={locked} onClick={()=>{setEditId(t.id);setView("edit");}}>Retoucher</button><button disabled={locked} aria-label={"Exporter "+title(t)} onClick={()=>void file(t,false)}>WAV</button><button disabled={locked} aria-label={"Exporter MP3 "+title(t)} onClick={()=>void file(t,false,"mp3")}>MP3</button><button disabled={locked} aria-label={"Supprimer "+title(t)} onClick={()=>void remove(t)}>×</button></div></article>)}{player&&<audio key={player.id} ref={playerRef} controls autoPlay src={player.url}/>}</section></div>
+ {!settings&&<><p role="status" className="voice-status">{status}</p><nav className="pianow-nav" aria-label="Navigation principale">{([{id:"play",name:"Jouer",icon:"▶"},{id:"rhythm",name:"Rythme",icon:"▦"},{id:"edit",name:"Retoucher",icon:"≈"},{id:"library",name:"Créations",icon:"▤"}] as const).map(t=><button key={t.id} aria-current={view===t.id?"page":undefined} className={view===t.id?"active":""} disabled={sampleBusy||rendering&&t.id!=="play"||recording&&(t.id==="edit"||t.id==="library")} onClick={()=>{if(t.id!=="library")stopPlayer();setView(t.id);if(t.id==="edit"&&!editId&&takes[0])setEditId(takes[0].id);}}><span aria-hidden="true">{t.icon}</span>{t.name}</button>)}</nav></>}
+
  </main>;
 }
