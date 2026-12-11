@@ -1,0 +1,11 @@
+import {describe,it,expect,vi} from "vitest";
+import {layerFrames,LoopTransport} from "./morphoLoop";
+import type {LoopSet} from "./morphoLoop";
+import {combinedFx,defaultFxSets,normalizeFxSets} from "./morphoFxBank";
+import {defaults,normalizeMorphos,morphoFx} from "./morpho";
+describe("Morpho composition",()=>{
+ it("uses exactly 1, 2 and 4 times the base frame count at every tempo",()=>{const p:LoopSet={id:"test",name:"Loop",bpm:93,bars:2,layers:[]};for(const rate of [44100,48000]){const n=layerFrames(p,0,rate);expect(layerFrames(p,1,rate)).toBe(n*2);expect(layerFrames(p,2,rate)).toBe(n*4);}});
+ it("combines up to three FX layers with independent strength",()=>{const p=defaultFxSets()[1];expect(combinedFx(p)).toMatchObject({felt:35,reverb:80,delay:35,width:125});p.layers[1].level=.5;expect(combinedFx(p)).toMatchObject({reverb:40,width:112.5});expect(normalizeFxSets([{...p,layers:[...p.layers,...p.layers]}])[0].layers).toHaveLength(3);});
+ it("never persists more than three Loop levels or edits Neutre into an active scene",()=>{const [n,m]=defaults();const a=normalizeMorphos([{...n,fx:morphoFx({reverb:99}),loop:{id:"a",levels:[1,1,1]}},{...m,loop:{id:"a",levels:[1,.5,-1,1]}}]);expect(a[0].fx.reverb).toBe(0);expect(a[0].loop).toBeUndefined();expect(a[1].loop?.levels).toEqual([1,.5,0]);});
+ it("keeps running sources in phase across gain changes and fades out to neutral",()=>{vi.useFakeTimers();try{const sources:any[]=[],gain=()=>({gain:{value:0,cancelScheduledValues:vi.fn(),setValueAtTime:vi.fn(),linearRampToValueAtTime:vi.fn()},connect:vi.fn(),disconnect:vi.fn()});const ctx={currentTime:0,createGain:gain,createBufferSource:()=>{const node={buffer:null,loop:false,loopEnd:0,connect:vi.fn().mockImplementation((g)=>g),disconnect:vi.fn(),start:vi.fn(),stop:vi.fn()};sources.push(node);return node;}};const engine=new LoopTransport(ctx as unknown as AudioContext,{} as AudioNode),b=[{duration:2},{duration:4}] as AudioBuffer[];engine.apply("one",b,[1,0],.25);expect(sources).toHaveLength(2);ctx.currentTime=1;engine.apply("one",b,[.5,1],1);expect(sources).toHaveLength(2);expect(sources[0].start).toHaveBeenCalledTimes(1);engine.apply(null,[],[],.5);vi.advanceTimersByTime(700);expect(sources.every(x=>x.stop.mock.calls.length===1)).toBe(true);}finally{vi.useRealTimers();}});
+});
