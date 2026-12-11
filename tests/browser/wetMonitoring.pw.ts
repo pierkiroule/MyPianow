@@ -22,3 +22,10 @@ test("detect simulated USB feedback and leave output muted",async({page})=>{
  await expect(page.getByLabel("Mode d’écoute")).toHaveValue("off");
  await expect(page.getByRole("button",{name:"Enregistrer",exact:false})).toBeEnabled();
 });
+test("remember a verified connection and reconnect with one tap without repeated setup prompts",async({page})=>{
+ await installUsbFixture(page);let prompts=0;page.on("dialog",d=>{prompts++;void d.accept();});await page.goto("/");
+ await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
+ await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");expect(prompts).toBe(1);
+ await page.reload();await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");expect(prompts).toBe(1);
+ await expect(page.getByText("Audio + MIDI connectés",{exact:true})).toBeVisible();
+});
