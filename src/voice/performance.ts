@@ -6,7 +6,7 @@ export type Note={id:string;at:number;duration:number;pitch:number;velocity:numb
 export type MidiEvent={at:number;data:number[]};
 export type FxPoint={at:number;value:number};
 export type DrumHit={id:string;at:number;slot:number;volume:number};
-export type Score={duration:number;notes:Note[];controls:MidiEvent[];fx:Record<keyof LiveFx,FxPoint[]>;drums:DrumHit[];samples:DrumSample[];midiComplete:boolean;voice?: "native"|"cfx"|"bosendorfer"|"pop";inputLabel?:string;latencyMs?:number};
+export type Score={duration:number;notes:Note[];controls:MidiEvent[];fx:Record<keyof LiveFx,FxPoint[]>;drums:DrumHit[];samples:DrumSample[];midiComplete:boolean;voice?: "native"|"cfx"|"bosendorfer"|"pop";inputLabel?:string;latencyMs?:number;drumCaptureMs?:number};
 export const FX_KEYS=Object.keys(neutral()) as (keyof LiveFx)[];
 export function createScore(initial:LiveFx,samples:DrumSample[],midiComplete:boolean):Score{return {duration:0,notes:[],controls:[],fx:Object.fromEntries(FX_KEYS.map(k=>[k,[{at:0,value:initial[k]}]])) as Score["fx"],drums:[],samples,midiComplete};}
 export function notesFromMidi(events:MidiEvent[],duration:number){
@@ -38,5 +38,5 @@ export function pianoPanic(out:MIDIOutput|null){if(!out)return;try{(out as MIDIO
 export async function restoreScore(id:string,original:Score,draft:Score){const tx=(await db()).transaction(["scores","checkpoints"],"readwrite");await Promise.all([tx.objectStore("scores").put({original,draft},id),tx.objectStore("checkpoints").delete(id),tx.done]);}
 export function scoreSnapshot(s:Score,events:MidiEvent[],duration:number,complete:boolean):Score{
  const parsed=notesFromMidi(events,duration),end=fxAt(s,duration),fx=Object.fromEntries(FX_KEYS.map(k=>{const points=s.fx[k].filter(p=>p.at<=duration);if(s.fx[k].some(p=>p.at>duration))points.push({at:duration,value:end[k]});return [k,points];})) as Score["fx"];
- return {...s,...parsed,fx,duration,drums:s.drums.filter(h=>h.at<=duration),midiComplete:complete};
+ return {...s,...parsed,fx,duration,drums:s.drums.filter(h=>h.at>=0&&h.at<duration).sort((a,b)=>a.at-b.at),midiComplete:complete};
 }
