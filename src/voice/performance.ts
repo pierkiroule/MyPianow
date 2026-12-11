@@ -36,4 +36,7 @@ export class PedalControl{
 export function pianoPanic(out:MIDIOutput|null){if(!out)return;try{(out as MIDIOutput&{clear?:()=>void}).clear?.();for(let c=0;c<16;c++){out.send([176+c,64,0]);out.send([176+c,66,0]);out.send([176+c,67,0]);out.send([176+c,123,0]);out.send([176+c,120,0]);}}catch{/* disconnected */}}
 
 export async function restoreScore(id:string,original:Score,draft:Score){const tx=(await db()).transaction(["scores","checkpoints"],"readwrite");await Promise.all([tx.objectStore("scores").put({original,draft},id),tx.objectStore("checkpoints").delete(id),tx.done]);}
-export function scoreSnapshot(s:Score,events:MidiEvent[],duration:number,complete:boolean):Score{const parsed=notesFromMidi(events,duration);return {...s,...parsed,duration,drums:s.drums.filter(h=>h.at<=duration),midiComplete:complete};}
+export function scoreSnapshot(s:Score,events:MidiEvent[],duration:number,complete:boolean):Score{
+ const parsed=notesFromMidi(events,duration),end=fxAt(s,duration),fx=Object.fromEntries(FX_KEYS.map(k=>{const points=s.fx[k].filter(p=>p.at<=duration);if(s.fx[k].some(p=>p.at>duration))points.push({at:duration,value:end[k]});return [k,points];})) as Score["fx"];
+ return {...s,...parsed,fx,duration,drums:s.drums.filter(h=>h.at<=duration),midiComplete:complete};
+}
