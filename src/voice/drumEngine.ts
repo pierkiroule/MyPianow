@@ -42,21 +42,24 @@ export function makeDrum(ctx:BaseAudioContext,slot:number){
  }return b;
 }
 export class DrumEngine{
- private buffers:AudioBuffer[];private voices=new Set<AudioBufferSourceNode>();private hitTimers=new Map<AudioBufferSourceNode,ReturnType<typeof setTimeout>>();private timer:ReturnType<typeof setInterval>|undefined;private next=0;private origin=0;private playing=false;private scheduled:{step:number;at:number}[]=[];private shown=-1;
+ private buffers:AudioBuffer[];private voices=new Set<AudioBufferSourceNode>();private pendingHits=new Map<AudioBufferSourceNode,{at:number;slot:number;volume:number}>();private clockBpm=92;private clockSwing=0;private timer:ReturnType<typeof setInterval>|undefined;private next=0;private origin=0;private playing=false;private scheduled:{step:number;at:number}[]=[];private shown=-1;
  onStep?:(step:number)=>void;onStop?:()=>void;onHit?:(slot:number,at:number,volume:number)=>void;
  constructor(private ctx:AudioContext,private output:AudioNode,private pattern:()=>DrumPattern){this.buffers=Array.from({length:8},(_,i)=>makeDrum(ctx,i));}
  setSample(s:DrumSample){const b=this.ctx.createBuffer(s.channels.length,s.channels[0].length,s.rate);s.channels.forEach((c,i)=>b.getChannelData(i).set(c));this.buffers[s.slot]=b;}
  reset(slot:number){this.buffers[slot]=makeDrum(this.ctx,slot);}
  hit(slot:number,at=this.ctx.currentTime,volume?:number){const t=this.pattern().tracks[slot];if(!t||(volume===undefined&&t.muted)||this.ctx.state!=="running")return;
   if(this.voices.size>=48)return;
-  const source=this.ctx.createBufferSource(),g=this.ctx.createGain();source.buffer=this.buffers[slot];const level=volume??t.volume;g.gain.value=level*.32;source.connect(g).connect(this.output);this.voices.add(source);source.onended=()=>{this.voices.delete(source);source.disconnect();g.disconnect();};const when=Math.max(at,this.ctx.currentTime);source.start(when);if(this.onHit){if(when<=this.ctx.currentTime+.005)this.onHit(slot,when,level);else this.hitTimers.set(source,setTimeout(()=>{this.hitTimers.delete(source);if(this.voices.has(source))this.onHit?.(slot,when,level);},Math.max(0,(when-this.ctx.currentTime)*1000)));}
+  const source=this.ctx.createBufferSource(),g=this.ctx.createGain();source.buffer=this.buffers[slot];const level=volume??t.volume;g.gain.value=level*.32;source.connect(g).connect(this.output);this.voices.add(source);source.onended=()=>{this.flushHits();this.pendingHits.delete(source);this.voices.delete(source);source.disconnect();g.disconnect();};const when=Math.max(at,this.ctx.currentTime);source.start(when);if(this.onHit){if(when<=this.ctx.currentTime)this.onHit(slot,when,level);else this.pendingHits.set(source,{at:when,slot,volume:level});}
  }
- start(){this.stop(false);this.playing=true;this.origin=this.ctx.currentTime+.06;this.next=0;this.schedule();this.timer=setInterval(()=>this.schedule(),25);}
- private schedule(){if(!this.playing)return;if(this.ctx.state!=="running"){this.stop();return;}const now=this.ctx.currentTime,p=this.pattern();if(this.origin+stepTime(this.next,p.bpm,p.swing)<now-.1){this.stop();return;}
-  while(this.origin+stepTime(this.next,p.bpm,p.swing)<now+.10){const at=this.origin+stepTime(this.next,p.bpm,p.swing),step=this.next++%16;p.tracks.forEach((t,i)=>{if(t.steps[step])this.hit(i,at);});this.scheduled.push({step,at});}
+ start(){this.stop(false);const p=this.pattern();this.clockBpm=p.bpm;this.clockSwing=p.swing;this.playing=true;this.origin=this.ctx.currentTime+.10;this.next=0;this.schedule();this.timer=setInterval(()=>this.schedule(),20);}
+ private flushHits(){const now=this.ctx.currentTime;for(const [source,h] of this.pendingHits)if(h.at<=now){this.pendingHits.delete(source);this.onHit?.(h.slot,h.at,h.volume);}}
+ private schedule(){if(!this.playing)return;if(this.ctx.state!=="running"){this.stop();return;}const now=this.ctx.currentTime,p=this.pattern();this.flushHits();const time=(n:number)=>this.origin+stepTime(n,this.clockBpm,this.clockSwing);
+  // Skip missed beats after a scheduling stall rather than replaying them late or changing tempo.
+  if(time(this.next)<now-.02){this.next=Math.max(this.next,Math.floor((now-this.origin)*this.clockBpm/15)-1);while(time(this.next)<now-.005)this.next++;}
+  while(time(this.next)<now+.20){const at=time(this.next),step=this.next++%16;p.tracks.forEach((t,i)=>{if(t.steps[step])this.hit(i,at);});this.scheduled.push({step,at});}
   while(this.scheduled.length&&this.scheduled[0].at<=now){const s=this.scheduled.shift()!;if(this.shown!==s.step){this.shown=s.step;this.onStep?.(s.step);}}
  }
- quantize(){return quantizedStep(Math.max(0,this.ctx.currentTime-this.origin),this.pattern().bpm,this.pattern().swing);}
- stop(notify=true){this.playing=false;clearInterval(this.timer);this.scheduled=[];this.shown=-1;for(const t of this.hitTimers.values())clearTimeout(t);this.hitTimers.clear();for(const s of this.voices){try{s.stop();}catch{}}this.voices.clear();this.onStep?.(-1);if(notify)this.onStop?.();}
+ quantize(){return quantizedStep(Math.max(0,this.ctx.currentTime-this.origin),this.clockBpm,this.clockSwing);}
+ stop(notify=true){this.playing=false;clearInterval(this.timer);this.scheduled=[];this.shown=-1;this.flushHits();this.pendingHits.clear();for(const s of this.voices){try{s.stop();}catch{}}this.voices.clear();this.onStep?.(-1);if(notify)this.onStop?.();}
  dispose(){this.stop();this.onStep=undefined;this.onStop=undefined;}
 }
