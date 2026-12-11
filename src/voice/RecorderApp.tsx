@@ -145,7 +145,7 @@ export default function RecorderApp(){
   }catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
  function closeSettings(){learnPedal.current=false;learnPressed.current=null;setLearnCandidate(null);setLearning(false);pedal.current?.cancel();setSettings(false);}
- function openSettings(){pedal.current?.cancel();setSettings(true);if(midiInput.current){setPedalSignal(null);pedal.current?.reset();}if(!rack.current&&!operation.current)void discover();}
+ function openSettings(){stopLayerPreview();pedal.current?.cancel();setSettings(true);if(midiInput.current){setPedalSignal(null);pedal.current?.reset();}if(!rack.current&&!operation.current)void discover();}
  async function connect(auto=false){
   if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);const e=++epoch.current;
   try{
@@ -226,8 +226,8 @@ export default function RecorderApp(){
    if(kind!=="mix"&&r&&!await authorizeAudio())throw Error("Active le retour audio sécurisé avant de superposer.");
    notice("Préparation des pistes…");const buffer=await buildLayerMix(a,p,takes,n=>notice("Préparation des pistes · "+Math.round(n*100)+" %"));
    if(!alive.current||document.hidden)throw Error("Opération annulée.");
-   if(kind==="mix"){await saveLayerMix(buffer,p.name.trim()||"Composition");await refresh();notice("Mix final sauvegardé dans Mes créations.");}
-   else if(kind==="record"){if(!r||rack.current!==r||!audioSafeRef.current)throw Error("Piano déconnecté.");if(monitoring.current==="off")listen("wet");pending={projectId:id,buffer,startAt:0,syncMs:captureSyncRef.current??autoSyncRef.current};}
+   if(kind==="mix"){const unlock=release.current?()=>{}:await captureLock();try{await saveLayerMix(buffer,p.name.trim()||"Composition");}finally{unlock();}await refresh();notice("Mix final sauvegardé dans Mes créations.");}
+   else if(kind==="record"){if(!r||rack.current!==r||!audioSafeRef.current)throw Error("Piano déconnecté.");if(monitoring.current==="off")listen("wet");setRhythmRequest({seq:++rhythmSequence.current,action:"off"});pending={projectId:id,buffer,startAt:0,syncMs:captureSyncRef.current??autoSyncRef.current};}
    else{if(r){if(rack.current!==r||!audioSafeRef.current)throw Error("Sortie audio modifiée.");r.playBacking(buffer,a.currentTime+.05,()=>setLayerPreview(false));}else{const source=a.createBufferSource();source.buffer=buffer;const g=a.createGain();g.gain.value=.7;source.connect(g).connect(a.destination);previewSource.current=source;source.onended=()=>{source.disconnect();g.disconnect();if(previewSource.current===source){previewSource.current=null;setLayerPreview(false);}};source.start();}setLayerPreview(true);notice("Écoute de la composition.");}
   }catch(e){notice(audioError(e));}finally{operation.current=false;setBusy(false);}
   if(pending)void start(undefined,pending);
@@ -251,7 +251,7 @@ export default function RecorderApp(){
    else if(state.current==="starting"&&!s.started&&now-s.last>2000){s.fault="Démarrage audio sans réponse.";dropAfter.current=true;requestStop(s.fault);}
    else if(state.current==="recording"&&now-s.last>2500){dropAfter.current=true;requestStop("Capture interrompue.");}
   },100);
-  const hidden=()=>{if(document.hidden){resumeThru.current=false;revokeAudio("Retour coupé après mise en arrière-plan. Réactive les effets.");heldNotes.current.clear();setPedalDown(false);if(thruRef.current){notice("Retour MIDI arrêté. Réactive-le dans Configuration ou rétablis Local Control ON.");if(session.current)session.current.score.midiComplete=false;}disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
+  const hidden=()=>{if(document.hidden){stopLayerPreview();resumeThru.current=false;revokeAudio("Retour coupé après mise en arrière-plan. Réactive les effets.");heldNotes.current.clear();setPedalDown(false);if(thruRef.current){notice("Retour MIDI arrêté. Réactive-le dans Configuration ou rétablis Local Control ON.");if(session.current)session.current.score.midiComplete=false;}disableThru();if(session.current)requestStop("Page masquée.");else if(state.current==="starting")++epoch.current;}};
   document.addEventListener("visibilitychange",hidden);
   const changedAudio=()=>{void navigator.mediaDevices.enumerateDevices().then(all=>{const signature=all.map(x=>x.kind+":"+x.deviceId).sort().join("|");if(signature!==audioDeviceSignature.current){audioDeviceSignature.current=signature;routeKey.current=profile.current.audio?audioRouteKey(profile.current.audio,actualSink.current,all):"";setSpeakerTest("idle");speakerRoute.current="";if(audioSafeRef.current||audioCheck.current||speakerTestActive.current){revokeAudio("Sortie audio modifiée : réactive les effets.");notice("Périphérique audio modifié : retour coupé.");}}}).catch(()=>{if(audioSafeRef.current)revokeAudio("Sortie audio non vérifiée. Réactive les effets.");});};navigator.mediaDevices?.addEventListener("devicechange",changedAudio);
   const pagehide=()=>{if(session.current){revokeAudio();disableThru();requestStop("Page fermée.");}else closeGraph();};window.addEventListener("pagehide",pagehide);
