@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {FX_KEYS,point,readScore,saveDraft} from "./performance";
 import type {Score,Note} from "./performance";
 import {limits} from "./liveRack";
+import {MAX_TAKE_SECONDS} from "./recordingStore";
 import type {LiveFx} from "./liveRack";
 const labels:Record<keyof LiveFx,string>={inputDb:"Gain",bass:"Graves",mid:"Médiums",treble:"Aigus",felt:"Feutré",reverb:"Reverb",delay:"Delay",width:"Stéréo",ceiling:"Limiteur"};
 const names=["Do","Do♯","Ré","Ré♯","Mi","Fa","Fa♯","Sol","Sol♯","La","La♯","Si"];
@@ -18,9 +19,9 @@ export default function TakeEditor({id,locked,onRender,onNotice,canRender}:Props
  if(loading)return <p>Ouverture de la création…</p>;
  if(!score)return <p>Cette ancienne prise contient uniquement de l’audio. Le WAV original reste disponible.</p>;
  const dur=Math.max(.1,score.duration),span=Math.min(dur,windowSize),start=Math.min(offset,Math.max(0,dur-span)),end=start+span;
- const visible=score.notes.filter(n=>n.at+n.duration>=start&&n.at<=end),min=Math.max(21,Math.min(60,...visible.map(n=>n.pitch))-3),max=Math.min(108,Math.max(72,...visible.map(n=>n.pitch))+3),x=(t:number)=>(t-start)/span*320,y=(p:number)=>(max-p)/(Math.max(1,max-min))*140;
+ const visible=score.notes.filter(n=>n.at+n.duration>=start&&n.at<=end),min=Math.max(0,visible.reduce((m,n)=>Math.min(m,n.pitch),60)-3),max=Math.min(127,visible.reduce((m,n)=>Math.max(m,n.pitch),72)+3),x=(t:number)=>(t-start)/span*320,y=(p:number)=>(max-p)/(Math.max(1,max-min))*140;
  const note=score.notes.find(n=>n.id===selected),[lo,hi]=limits[key],points=score.fx[key];
- function editNote(patch:Partial<Note>){if(!note||!draft.current)return;const n={...note,...patch};n.pitch=Math.max(21,Math.min(108,n.pitch));n.velocity=Math.max(1,Math.min(127,n.velocity));n.at=Math.max(0,Math.min(dur-.015,n.at));n.duration=Math.max(.015,Math.min(dur-n.at,n.duration));commit({...draft.current,notes:draft.current.notes.map(v=>v.id===n.id?n:v)});}
+ function editNote(patch:Partial<Note>){if(!note||!draft.current)return;const n={...note,...patch};n.pitch=Math.max(0,Math.min(127,n.pitch));n.velocity=Math.max(1,Math.min(127,n.velocity));n.at=Math.max(0,Math.min(dur-.015,n.at));n.duration=Math.max(.015,Math.min(dur-n.at,n.duration));commit({...draft.current,notes:draft.current.notes.map(v=>v.id===n.id?n:v)});}
  function draw(e:React.PointerEvent<SVGSVGElement>,first=false){if(locked||!draft.current)return;const rect=e.currentTarget.getBoundingClientRect(),at=start+Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))*span,v=lo+(1-Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height)))*(hi-lo);if(first){remember();lastPoint.current=-1;drawing.current=true;e.currentTarget.setPointerCapture(e.pointerId);}if(!drawing.current||Math.abs(lastPoint.current-at)<.035)return;lastPoint.current=at;commit(point(draft.current,key,at,Math.round(v*10)/10),false,true);}
  const path=points.map((p,i)=>(i?"L":"M")+x(p.at)+" "+(140-(p.value-lo)/(hi-lo)*140)).join(" ");
  const hits=score.drums.filter(h=>h.slot===drumSlot&&h.at>=start&&h.at<=end);
@@ -28,7 +29,7 @@ export default function TakeEditor({id,locked,onRender,onNotice,canRender}:Props
  return <section className="take-editor">
  <div className="section-head"><h2>Retoucher</h2><button disabled={locked||!undoCount} onClick={undo}>Annuler</button></div>
  <div className="pianow-segments">{(["notes","fx","drums"] as const).map((t,i)=><button key={t} aria-pressed={tab===t} className={tab===t?"active":""} onClick={()=>setTab(t)}>{["Notes","Effets","Rythme"][i]}</button>)}</div>
- <div className="editor-time"><button disabled={start<=0} onClick={()=>setOffset(Math.max(0,start-span/2))}>‹</button><span>{start.toFixed(1)}–{end.toFixed(1)} s</span><button disabled={end>=dur} onClick={()=>setOffset(Math.min(dur-span,start+span/2))}>›</button><select aria-label="Zoom temporel" value={windowSize} onChange={e=>setWindowSize(+e.target.value)}>{[2,4,8,16,32,180].map(v=><option key={v} value={v}>{v===180?"Tout":v+" s"}</option>)}</select></div>
+ <div className="editor-time"><button disabled={start<=0} onClick={()=>setOffset(Math.max(0,start-span/2))}>‹</button><span>{start.toFixed(1)}–{end.toFixed(1)} s</span><button disabled={end>=dur} onClick={()=>setOffset(Math.min(dur-span,start+span/2))}>›</button><select aria-label="Zoom temporel" value={windowSize} onChange={e=>setWindowSize(+e.target.value)}>{[2,4,8,16,32,60,MAX_TAKE_SECONDS].map(v=><option key={v} value={v}>{v===MAX_TAKE_SECONDS?"Tout":v+" s"}</option>)}</select></div>
  {tab==="notes"?<>
  <svg className="editor-canvas" viewBox="0 0 320 140" aria-label="Notes MIDI" role="img"><rect width="320" height="140" rx="8" fill="#121d18"/>{Array.from({length:8},(_,i)=><line key={i} x1={i*40} x2={i*40} y1="0" y2="140" stroke="#304039"/>)}{visible.map(n=><g key={n.id} role="button" aria-label={pitchName(n.pitch)+" à "+n.at.toFixed(2)+" s"} tabIndex={0} onKeyDown={e=>{if(e.key==="Enter")setSelected(n.id);}} onClick={()=>setSelected(n.id)}><rect x={Math.max(0,x(n.at))} y={Math.max(0,y(n.pitch)-5)} width={Math.max(5,Math.min(320,x(n.at+n.duration))-Math.max(0,x(n.at)))} height="10" rx="2" fill={n.id===selected?"#e2c38a":"#90c5a6"} opacity={.45+n.velocity/230}/></g>)}</svg>
  {!score.notes.length?<p>Aucune note MIDI dans cette prise. Connecte le MIDI avant d’enregistrer.</p>:note?<div className="editor-note"><strong>{pitchName(note.pitch)}</strong>{([["pitch","Hauteur",1],["at","Position",.025],["duration","Durée",.025],["velocity","Force",4]] as const).map(([field,label,delta])=><div key={field}><span>{label} · {field==="pitch"?pitchName(note.pitch):field==="velocity"?note.velocity:note[field].toFixed(2)+" s"}</span><button disabled={locked} onClick={()=>editNote({[field]:note[field]-delta})}>−</button><button disabled={locked} onClick={()=>editNote({[field]:note[field]+delta})}>+</button></div>)}<button disabled={locked} onClick={()=>{commit({...score,notes:score.notes.filter(n=>n.id!==selected)});setSelected("");}}>Supprimer la note</button></div>:<p>Touche une note pour la corriger.</p>}
@@ -38,7 +39,7 @@ export default function TakeEditor({id,locked,onRender,onNotice,canRender}:Props
  </>:<><select aria-label="Percussion à retoucher" value={drumSlot} onChange={e=>setDrumSlot(+e.target.value)}>{["Kick","Snare","Hi-hat","Clap","Tom","Rim","Shaker","Perc"].map((n,i)=><option key={i} value={i}>{score.samples.find(s=>s.slot===i)?.name||n}</option>)}</select><div className="editor-drum-hits">{hits.map(h=><button key={h.id} disabled={locked} onClick={()=>commit({...score,drums:score.drums.filter(v=>v.id!==h.id)})}>{h.at.toFixed(2)} s ×</button>)}</div><button disabled={locked} onClick={addHit}>Ajouter un coup au milieu de la fenêtre</button><p>Touche un coup pour le retirer.</p></>}
  <p className="rec-caption">{score.notes.length} notes · {score.drums.length} percussions · Original conservé</p>
  <button disabled={locked||!original} onClick={()=>original&&commit(structuredClone(original))}>Revenir à l’original</button>
- <button className="render-primary" disabled={locked||!canRender||!score.midiComplete||!score.notes.length} onClick={()=>onRender(score)}>Rendre avec le Yamaha</button>
+ <button className="render-primary" disabled={locked||!canRender||!score.midiComplete||!score.notes.length} onClick={()=>onRender(score)}>Rendre avec le piano</button>
  {!score.midiComplete&&<p>Prise MIDI incomplète ou absente : le rendu corrigé nécessite une prise MIDI complète.</p>}{!canRender&&<p>Connecte l’audio USB et la sortie MIDI pour le rendu.</p>}
  </section>;
 }
