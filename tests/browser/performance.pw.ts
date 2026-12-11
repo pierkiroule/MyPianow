@@ -15,10 +15,17 @@ test("mobile navigation, CC66 pedal and non-destructive MIDI correction",async({
  await page.getByLabel("Retour MIDI · pédale centrale").check();
  await page.getByRole("button",{name:"Prêt à jouer",exact:true}).click();
  const send=async(data:number[])=>page.evaluate(d=>{const w=window as unknown as {__qaMidi:{onmidimessage:(e:{data:Uint8Array})=>void}};w.__qaMidi.onmidimessage({data:new Uint8Array(d)});},data);
- await send([176,66,127]);await page.waitForTimeout(100);await send([176,66,0]);
- await expect(page.locator(".fx-focus")).toContainText("Delay");
- await send([176,66,127]);await page.waitForTimeout(550);await send([176,66,0]);
- await expect(page.locator(".fx-focus")).toContainText("Actif");
+ // A normal pedal press is forwarded, not captured by Morpho.
+ await send([176,66,127]);await page.waitForTimeout(320);await send([176,66,0]);
+ await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
+ await send([176,66,127]);await page.waitForTimeout(60);await send([176,66,0]);await page.waitForTimeout(90);
+ await send([176,66,127]);await page.waitForTimeout(60);await send([176,66,0]);
+ await expect(page.locator(".morpho-mode")).toContainText("Mode Morpho");
+ await send([176,66,127]);await page.waitForTimeout(500);await send([176,66,0]);
+ await expect(page.locator(".morpho-bubble.focus")).toContainText("Intime");
+ await send([176,66,127]);await page.waitForTimeout(80);await send([176,66,0]);
+ await expect(page.locator(".morpho-bubble.focus")).toContainText("En cours");
+ await expect(page.locator(".morpho-mode")).toHaveText("Mode Piano");
  await page.getByRole("button",{name:"Enregistrer",exact:false}).click();await expect(page.getByRole("button",{name:"Arrêter",exact:false})).toBeVisible();
  await send([144,60,90]);await page.waitForTimeout(350);await send([128,60,64]);await page.waitForTimeout(200);
  await page.getByRole("button",{name:"Arrêter",exact:false}).click();
@@ -32,5 +39,5 @@ test("mobile navigation, CC66 pedal and non-destructive MIDI correction",async({
  await expect(page.locator(".editor-note strong")).toHaveText("Do 4");
  const sent=await page.evaluate(()=>(window as unknown as {__qaSent:number[][]}).__qaSent);
  expect(sent.some(d=>d[0]===144&&d[1]===60)).toBe(true);
- expect(sent.some(d=>d[0]===176&&d[1]===66&&d[2]===127)).toBe(false);
+ expect(sent.filter(d=>d[0]===176&&d[1]===66&&d[2]===127)).toHaveLength(3);
 });
