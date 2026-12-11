@@ -33,7 +33,7 @@ export async function makeArchive(t:Recording){
  const parts:BlobPart[]=[prefix,manifest,...audioParts];if(score)for(const s of [score.original,score.draft])for(const a of s.samples)for(const ch of a.channels)parts.push(encode(ch));
  return new Blob(parts,{type:"application/octet-stream"});
 }
-export async function importArchive(file:Blob){
+export async function importArchive(file:Blob,captureAlreadyLocked=false){
  if(file.size<12||file.size>MAX_FILE)throw Error("Taille de sauvegarde invalide.");
  const prefix=await file.slice(0,12).arrayBuffer(),magic=new TextDecoder().decode(prefix.slice(0,8)),length=new DataView(prefix).getUint32(8,true);
  if(magic!==MAGIC||!length||length>MAX_HEADER||12+length>file.size)throw Error("Ce fichier n’est pas une sauvegarde Pianow.");
@@ -42,7 +42,7 @@ export async function importArchive(file:Blob){
  if(h.score){validateScore(h.score.original);validateScore(h.score.draft);}
  let expected=12+length+t.frames*8;for(const s of h.score?[h.score.original,h.score.draft]:[])for(const a of s.samples)expected+=a.channels*a.frames*4;
  if(expected!==file.size)throw Error("Sauvegarde tronquée ou données inattendues.");
- await checkStorage(t.rate,t.frames/t.rate,Math.max(0,file.size-t.frames*8));const release=await captureLock();let meta:Recording|undefined;let offset=12+length;
+ await checkStorage(t.rate,t.frames/t.rate,Math.max(0,file.size-t.frames*8));const release=captureAlreadyLocked?()=>{}:await captureLock();let meta:Recording|undefined;let offset=12+length;
  async function channel(frames:number){const bytes=await file.slice(offset,offset+frames*4).arrayBuffer();offset+=frames*4;const view=new DataView(bytes),a=new Float32Array(frames);for(let i=0;i<frames;i++){const n=view.getFloat32(i*4,true);if(!finite(n,-8,8))throw Error("PCM invalide.");a[i]=n;}return a;}
  async function score(s:ScoreInfo):Promise<Score>{const samples:DrumSample[]=[];for(const a of s.samples){const channels:Float32Array[]=[];for(let i=0;i<a.channels;i++)channels.push(await channel(a.frames));samples.push({slot:a.slot,name:a.name,rate:a.rate,channels});}return {...s,samples};}
  try{
