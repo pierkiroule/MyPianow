@@ -9,6 +9,7 @@ import type {Recording} from "./recordingStore";
 import {download} from "../lib/wav";
 import DrumPad from "./DrumPad";
 import TakeEditor from "./TakeEditor";
+import PwaInstall from "./PwaInstall";
 import {createScore,notesFromMidi,saveScore,deleteScore,FX_KEYS,PedalControl,pianoPanic} from "./performance";
 import type {Score,MidiEvent} from "./performance";
 import {restoreDrums} from "./drumEngine";
@@ -168,6 +169,7 @@ export default function RecorderApp(){
  <label className="rec-monitor"><input type="checkbox" checked={thru} disabled={!midiIn||!midiOut||!connected} onChange={e=>enableThru(e.target.checked)}/>Retour MIDI · pédale centrale</label>
  <button disabled={locked||!midiIn||thru} aria-pressed={learning} onClick={()=>{learnPedal.current=!learnPedal.current;setLearning(learnPedal.current);if(learnPedal.current)notice("Appuie sur la pédale à attribuer aux effets.");}}> {learning?"Annuler l’apprentissage":"Apprendre une pédale · CC"+pedalCC}</button>
  <p>Pour le retour MIDI : Local Control OFF, Audio Loopback OFF si disponible, canal MIDI compatible. Sans retour MIDI, garde Local Control ON. La pédale attribuée ne conserve pas sa fonction musicale habituelle.</p>
+ <PwaInstall/>
  <button className="config-done" disabled={!connected||busy} onClick={()=>{learnPedal.current=false;setLearning(false);setSettings(false);setView("play");}}>Prêt à jouer</button>
  </section>:null}
  <div className="pianow-view" hidden={settings||view!=="play"}>
