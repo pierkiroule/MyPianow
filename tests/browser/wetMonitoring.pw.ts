@@ -29,3 +29,12 @@ test("remember a verified connection and reconnect with one tap without repeated
  await page.reload();await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");expect(prompts).toBe(1);
  await expect(page.getByText("Audio + MIDI connectés",{exact:true})).toBeVisible();
 });
+test("test tone goes through the actual effects output and confirm piano speakers",async({page})=>{
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
+ await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");
+ await page.getByRole("button",{name:"Tester les enceintes",exact:true}).click();
+ const peak=()=>page.evaluate(()=>{const n=(window as unknown as {__qaContext:{__qaOutput:AnalyserNode}}).__qaContext.__qaOutput,a=new Float32Array(n.fftSize);n.getFloatTimeDomainData(a);return Math.max(...a.map(Math.abs));});
+ await expect.poll(peak,{intervals:[30,30,30,30,30,30],timeout:800}).toBeGreaterThan(.01);
+ await page.getByRole("button",{name:"Oui, le piano",exact:true}).click();await expect(page.getByText("Enceintes confirmées",{exact:true})).toBeVisible();
+});
