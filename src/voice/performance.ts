@@ -6,7 +6,7 @@ export type Note={id:string;at:number;duration:number;pitch:number;velocity:numb
 export type MidiEvent={at:number;data:number[]};
 export type FxPoint={at:number;value:number};
 export type DrumHit={id:string;at:number;slot:number;volume:number};
-export type Score={duration:number;notes:Note[];controls:MidiEvent[];fx:Record<keyof LiveFx,FxPoint[]>;drums:DrumHit[];samples:DrumSample[];midiComplete:boolean};
+export type Score={duration:number;notes:Note[];controls:MidiEvent[];fx:Record<keyof LiveFx,FxPoint[]>;drums:DrumHit[];samples:DrumSample[];midiComplete:boolean;voice?: "native"|"cfx"|"bosendorfer"|"pop";inputLabel?:string;latencyMs?:number};
 export const FX_KEYS=Object.keys(neutral()) as (keyof LiveFx)[];
 export function createScore(initial:LiveFx,samples:DrumSample[],midiComplete:boolean):Score{return {duration:0,notes:[],controls:[],fx:Object.fromEntries(FX_KEYS.map(k=>[k,[{at:0,value:initial[k]}]])) as Score["fx"],drums:[],samples,midiComplete};}
 export function notesFromMidi(events:MidiEvent[],duration:number){
@@ -31,3 +31,7 @@ export class PedalControl{
  reset(){clearTimeout(this.timer);this.down=false;this.fired=false;}
 }
 export function pianoPanic(out:MIDIOutput|null){if(!out)return;try{(out as MIDIOutput&{clear?:()=>void}).clear?.();for(let c=0;c<16;c++){out.send([176+c,64,0]);out.send([176+c,66,0]);out.send([176+c,67,0]);out.send([176+c,123,0]);out.send([176+c,120,0]);}}catch{/* disconnected */}}
+
+export async function restoreScore(id:string,original:Score,draft:Score){await (await db()).put("scores",{original,draft},id);}
+export function scoreSnapshot(s:Score,events:MidiEvent[],duration:number,complete:boolean):Score{const parsed=notesFromMidi(events,duration);return {...s,...parsed,duration,drums:s.drums.filter(h=>h.at<=duration),midiComplete:complete};}
+export function scoreFromCheckpoint(s:Score):Score{return {...s,midiComplete:false};}
