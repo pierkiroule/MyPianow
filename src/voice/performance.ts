@@ -17,13 +17,16 @@ export function notesFromMidi(events:MidiEvent[],duration:number){
 export function midiTimeline(s:Score){const events:MidiEvent[]=[...s.controls];for(const n of s.notes){events.push({at:n.at,data:[144+n.channel,n.pitch,n.velocity]},{at:Math.min(s.duration,n.at+n.duration),data:[128+n.channel,n.pitch,64]});}return events.sort((a,b)=>a.at-b.at||((a.data[0]&240)===128?-1:0)-((b.data[0]&240)===128?-1:0));}
 export function fxAt(s:Score,at:number):LiveFx{const initial=neutral();for(const k of FX_KEYS){const points=s.fx[k]||[];if(!points.length)continue;let prev=points[0],next=prev;for(const p of points){next=p;if(p.at>=at)break;prev=p;}initial[k]=next.at>prev.at?prev.value+(next.value-prev.value)*Math.max(0,Math.min(1,(at-prev.at)/(next.at-prev.at))):prev.value;}return cleanFx(initial);}
 export function point(s:Score,k:keyof LiveFx,at:number,value:number):Score{const t=Math.max(0,Math.min(s.duration||180,at)),v=cleanFx({[k]:value})[k];return {...s,fx:{...s.fx,[k]:[...s.fx[k].filter(p=>Math.abs(p.at-t)>.025),{at:t,value:v}].sort((a,b)=>a.at-b.at)}};}
-interface Schema extends DBSchema {scores:{key:string;value:{original:Score;draft:Score}}}
+type Checkpoint={duration:number;events:MidiEvent[];fx:Score["fx"];drums:DrumHit[]};
+interface Schema extends DBSchema {scores:{key:string;value:{original:Score;draft:Score}};checkpoints:{key:string;value:Checkpoint}}
 let connection:ReturnType<typeof openDB<Schema>>|undefined;
-const db=()=>connection??=openDB<Schema>("pianow-scores-v1",1,{upgrade(d){d.createObjectStore("scores");}});
-export async function saveScore(id:string,score:Score){await (await db()).put("scores",{original:score,draft:score},id);}
-export async function readScore(id:string){return (await db()).get("scores",id);}
+const db=()=>connection??=openDB<Schema>("pianow-scores-v1",2,{upgrade(d,old){if(old<1)d.createObjectStore("scores");if(old<2)d.createObjectStore("checkpoints");}});
+export async function saveScore(id:string,score:Score){const tx=(await db()).transaction(["scores","checkpoints"],"readwrite");await Promise.all([tx.objectStore("scores").put({original:score,draft:score},id),tx.objectStore("checkpoints").delete(id),tx.done]);}
+export async function readScore(id:string){const d=await db(),tx=d.transaction(["scores","checkpoints"]),v=await tx.objectStore("scores").get(id),cp=await tx.objectStore("checkpoints").get(id);await tx.done;if(!v)return undefined;if(cp){const score=scoreSnapshot({...v.original,fx:cp.fx,drums:cp.drums},cp.events,cp.duration,false);return {original:score,draft:score};}return v;}
+export async function checkpointScore(id:string,s:Score,events:MidiEvent[],duration:number){await (await db()).put("checkpoints",{duration,events,fx:s.fx,drums:s.drums},id);}
+export async function finalizeCheckpoint(id:string){const v=await readScore(id);if(v&&v.original.duration>0)await saveScore(id,v.original);}
 export async function saveDraft(id:string,score:Score){const d=await db(),tx=d.transaction("scores","readwrite"),old=await tx.store.get(id);if(!old)throw Error("Partition originale absente.");await tx.store.put({...old,draft:score},id);await tx.done;}
-export async function deleteScore(id:string){await (await db()).delete("scores",id);}
+export async function deleteScore(id:string){const tx=(await db()).transaction(["scores","checkpoints"],"readwrite");await Promise.all([tx.objectStore("scores").delete(id),tx.objectStore("checkpoints").delete(id),tx.done]);}
 export class PedalControl{
  private down=false;private timer:ReturnType<typeof setTimeout>|undefined;private fired=false;
  constructor(private next:()=>void,private toggle:()=>void){}
@@ -32,6 +35,6 @@ export class PedalControl{
 }
 export function pianoPanic(out:MIDIOutput|null){if(!out)return;try{(out as MIDIOutput&{clear?:()=>void}).clear?.();for(let c=0;c<16;c++){out.send([176+c,64,0]);out.send([176+c,66,0]);out.send([176+c,67,0]);out.send([176+c,123,0]);out.send([176+c,120,0]);}}catch{/* disconnected */}}
 
-export async function restoreScore(id:string,original:Score,draft:Score){await (await db()).put("scores",{original,draft},id);}
+export async function restoreScore(id:string,original:Score,draft:Score){const tx=(await db()).transaction(["scores","checkpoints"],"readwrite");await Promise.all([tx.objectStore("scores").put({original,draft},id),tx.objectStore("checkpoints").delete(id),tx.done]);}
 export function scoreSnapshot(s:Score,events:MidiEvent[],duration:number,complete:boolean):Score{const parsed=notesFromMidi(events,duration);return {...s,...parsed,duration,drums:s.drums.filter(h=>h.at<=duration),midiComplete:complete};}
 export function scoreFromCheckpoint(s:Score):Score{return {...s,midiComplete:false};}
