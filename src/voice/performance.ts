@@ -30,4 +30,4 @@ export class PedalControl{
  handle(value:number){if(value>=64&&!this.down){this.down=true;this.fired=false;this.timer=setTimeout(()=>{if(this.down){this.fired=true;this.toggle();}},450);}else if(value<64&&this.down){clearTimeout(this.timer);this.down=false;if(!this.fired)this.next();}}
  reset(){clearTimeout(this.timer);this.down=false;this.fired=false;}
 }
-export function pianoPanic(out:MIDIOutput|null){if(!out)return;try{out.clear();for(let c=0;c<16;c++){out.send([176+c,64,0]);out.send([176+c,66,0]);out.send([176+c,67,0]);out.send([176+c,123,0]);out.send([176+c,120,0]);}}catch{/* disconnected */}}
+export function pianoPanic(out:MIDIOutput|null){if(!out)return;try{(out as MIDIOutput&{clear?:()=>void}).clear?.();for(let c=0;c<16;c++){out.send([176+c,64,0]);out.send([176+c,66,0]);out.send([176+c,67,0]);out.send([176+c,123,0]);out.send([176+c,120,0]);}}catch{/* disconnected */}}
