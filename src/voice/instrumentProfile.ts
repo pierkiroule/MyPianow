@@ -4,7 +4,7 @@ export function isNamedInput(d:Pick<MediaDeviceInfo,"deviceId"|"label"|"kind">){
  return d.kind==="audioinput"&&!!d.label.trim()&&!!d.deviceId&&d.deviceId!=="default"&&d.deviceId!=="communications";
 }
 export function isInstrumentInput(d:Pick<MediaDeviceInfo,"deviceId"|"label"|"kind">){
- return isNamedInput(d)&&!/(built.in|internal|intégré|interne|microphone array|webcam|microphone intégré)/i.test(d.label)&&
+ return isNamedInput(d)&&!/(built.in|internal|intégré|interne|microphone|webcam|headset|casque)/i.test(d.label)&&
  (isLoopUsb(d)||/\b(roland|kawai|casio|nord|korg|kurzweil|dexibell|studiologic|focusrite|scarlett|steinberg|motu|behringer|presonus|tascam|audient|m-audio|arturia|komplete audio)\b/i.test(d.label));
 }
 export function instrumentInputs(result:Awaited<ReturnType<typeof listLoopDevices>>){
@@ -15,7 +15,7 @@ export function instrumentInputs(result:Awaited<ReturnType<typeof listLoopDevice
 export function chooseInstrumentInput(result:Awaited<ReturnType<typeof listLoopDevices>>,explicit:string){
  const inputs=instrumentInputs(result);
  if(explicit)return inputs.find(d=>d.deviceId===explicit);
- const known=inputs.filter(d=>isInstrumentInput(d)||isLoopUsb(d)&&["default","communications"].includes(d.deviceId));
+ const known=inputs.filter(d=>isInstrumentInput(d)||isLoopUsb(d)&&["default","communications"].includes(d.deviceId)&&!/microphone|webcam|headset|casque/i.test(d.label));
  return known.length===1?known[0]:undefined;
 }
 export async function openInstrumentInput(d:MediaDeviceInfo){
