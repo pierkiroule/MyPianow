@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {emptyLearning,newLife,observe,captureMotif,feedback,rhythmDelay,affinityPitch,ekoVelocity,ekoExpression,validateLearning,version,restoreVersion,forget} from "./life";
+import {emptyLearning,newLife,observe,captureMotif,feedback,rhythmDelay,affinityPitch,ekoVelocity,ekoExpression,relationMix,relationName,sweepRelation,validateLearning,version,restoreVersion,forget} from "./life";
 import {decodeIdentity} from "./diagnostico";
 describe("Eko local learning",()=>{
  it("counts transitions, rhythm and pedal events without learning while frozen",()=>{const m=emptyLearning(),a={note:60,velocity:60,at:0},b={note:64,velocity:80,at:300};observe(m,a);observe(m,b,a,true);expect(m.observations).toBe(2);expect(m.notes[0]).toBe(1);expect(m.notes[4]).toBe(1);expect(m.transitions[4]).toBe(1);expect(m.rhythm[2]).toBe(1);expect(m.pedals).toBe(1);m.frozen=true;observe(m,b,a);feedback(m,true);expect(m.observations).toBe(2);expect(m.likes).toBe(0);});
@@ -14,4 +14,10 @@ describe("Eko gain and expression",()=>{
  it("keeps a normally present Eko audible without flattening dynamics",()=>{const soft=ekoVelocity(30,40,1,115,1,true),normal=ekoVelocity(60,40,1,115,1,true);expect(soft).toBeGreaterThan(45);expect(normal).toBeGreaterThan(75);expect(normal).toBeGreaterThan(soft);expect(ekoVelocity(127,100,1,150,1,true)).toBe(127);});
  it("uses expression instead of a double fade, with velocity fallback",()=>{expect(ekoVelocity(65,50,.25,100,1,true)).toBe(ekoVelocity(65,50,1,100,1,true));expect(ekoExpression(.25,100)).toBe(64);expect(ekoVelocity(65,50,.25,100,1,false)).toBeLessThan(ekoVelocity(65,50,1,100,1,false));expect(ekoExpression(1,0)).toBe(0);expect(ekoVelocity(65,50,1,0,1,false)).toBe(0);});
  it("keeps companions audible and limits the boost",()=>{expect(ekoVelocity(60,50,1,100,3,true)).toBeGreaterThan(60);expect(ekoVelocity(60,50,1,150,3,true)).toBeGreaterThan(ekoVelocity(60,50,1,100,3,true));});
+});
+
+describe("Continuous Eko relation",()=>{
+ it("moves from simultaneous layers to bounded replies",()=>{const f=relationMix(0,100),m=relationMix(50,100),a=relationMix(100,100);expect(f.overlap).toBe(1);expect(f.reply).toBe(0);expect(m.overlap).toBeGreaterThan(0);expect(m.reply).toBeGreaterThan(0);expect(a.overlap).toBe(0);expect(a.reply).toBe(1);expect(a.rest).toBeGreaterThan(f.rest);expect(relationName(25)).toBe("Entrelacs");});
+ it("presence changes probability rather than velocity",()=>{expect(relationMix(40,0).overlap).toBe(0);expect(relationMix(40,0).reply).toBe(0);expect(relationMix(40,50).overlap).toBeCloseTo(relationMix(40,100).overlap/2);});
+ it("reverses foot sweep at both ends",()=>{expect(sweepRelation(99,1,.1)).toEqual({value:100,direction:-1});expect(sweepRelation(1,-1,.1)).toEqual({value:0,direction:1});expect(sweepRelation(50,1,1).value).toBe(72);});
 });
