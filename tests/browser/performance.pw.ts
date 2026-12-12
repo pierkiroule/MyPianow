@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("mobile navigation, CC66 pedal and retained MIDI capture",async({page})=>{
- await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/?native=1");
  await page.evaluate(()=>{
   const w=window as unknown as {__qaMidi:EventTarget&{id:string;onmidimessage?:(e:{data:Uint8Array})=>void};__qaSent:number[][]};
   w.__qaSent=[];
