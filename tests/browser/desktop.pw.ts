@@ -33,7 +33,7 @@ test("desktop studio preserves independent samples, USB PCM, MIDI and portable p
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await installUsbFixture(page);
-  await page.goto("/");
+  await page.goto("/?legacy=1");
   const navigation = page.getByRole("navigation", {
     name: "Espaces du studio",
   });
