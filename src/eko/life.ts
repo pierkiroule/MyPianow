@@ -26,3 +26,18 @@ export function affinityPitch(candidate:number,held:number[],recent:SeedNote[],m
 const num=(v:unknown,lo:number,hi:number)=>typeof v==="number"&&Number.isFinite(v)?limit(v,lo,hi):0;
 export function validateLearning(raw:unknown):Learning{const x=raw&&typeof raw==="object"?raw as Record<string,unknown>:{};const arr=(v:unknown,n:number)=>Array.isArray(v)&&v.length===n?v.map(y=>num(y,0,1e6)):Array(n).fill(0);const motifs=Array.isArray(x.motifs)?x.motifs.slice(-24).filter(a=>Array.isArray(a)&&a.length>=3&&a.length<=8).map(a=>(a as unknown[]).map(b=>{const n=b&&typeof b==="object"?b as Record<string,unknown>:{};return {note:Math.round(num(n.note,21,108)||60),velocity:Math.round(num(n.velocity,1,127)||64),at:num(n.at,0,12000)};}).sort((a,b)=>a.at-b.at)):[];
 return {notes:arr(x.notes,12),transitions:arr(x.transitions,144),rhythm:arr(x.rhythm,6),velocity:num(x.velocity,1,127)||64,observations:num(x.observations,0,1e6),pedals:num(x.pedals,0,1e6),silences:num(x.silences,0,1e6),likes:num(x.likes,0,1e6),dislikes:num(x.dislikes,0,1e6),rewards:Array.isArray(x.rewards)&&x.rewards.length===12?x.rewards.map(y=>num(y,-50,50)):Array(12).fill(0),motifs,frozen:x.frozen===true};}
+
+// Keep musical velocity, character, and the gain envelope separate.
+// Expression-capable instruments use CC11 for the envelope, never twice.
+export function ekoVelocity(velocity:number,presence:number,level:number,volume:number,residents:number,expression:boolean){
+ if(presence<=0||level<=0||volume<=0)return 0;
+ const character=Math.sqrt(limit(presence,0,100)/50);
+ const balance=1/(1+.10*Math.max(0,residents-1));
+ const dynamic=22+.95*limit(velocity,1,127);
+ const gain=limit(volume,0,150)/100;
+ const envelope=expression?Math.max(1,gain):Math.sqrt(limit(level,0,1))*gain;
+ return Math.round(limit(dynamic*character*balance*envelope,0,127));
+}
+export function ekoExpression(level:number,volume:number){
+ return Math.round(127*Math.sqrt(limit(level,0,1))*Math.min(1,limit(volume,0,150)/100));
+}
