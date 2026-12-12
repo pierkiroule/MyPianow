@@ -19,3 +19,21 @@ export function chooseMidiPort<T extends MIDIPort>(ports:T[],saved:DeviceIdentit
  return ports.length===1?ports[0]:undefined;
 }
 export function audioRouteKey(input:DeviceIdentity,output:string,devices:MediaDeviceInfo[]){return JSON.stringify([input.id,input.name,output,devices.filter(d=>d.kind==="audioinput"||d.kind==="audiooutput").map(d=>[d.kind,d.deviceId,d.label]).sort((a,b)=>a.join(":").localeCompare(b.join(":")))]);}
+
+// Share one Web MIDI session between native studio and PianoMorphoz.
+// Do not cache failures; a manual retry may request a fresh session if no ports exist.
+let sharedMidi: MIDIAccess | null = null;
+let pendingMidi: Promise<MIDIAccess> | null = null;
+export function cachedPianoMidiAccess(){ return sharedMidi; }
+export function getPianoMidiAccess(refreshEmpty=false):Promise<MIDIAccess>{
+ if(!window.isSecureContext)return Promise.reject(Error("Web MIDI nécessite HTTPS."));
+ if(typeof navigator.requestMIDIAccess!=="function")return Promise.reject(Error("Web MIDI indisponible : ouvre le site dans Chrome ou Edge, hors navigateur intégré."));
+ if(pendingMidi)return pendingMidi;
+ if(sharedMidi&&(!refreshEmpty||[...sharedMidi.inputs.values(),...sharedMidi.outputs.values()].some(p=>p.state==="connected")))return Promise.resolve(sharedMidi);
+ let request:Promise<MIDIAccess>;
+ try{request=navigator.requestMIDIAccess({sysex:false});}catch(e){return Promise.reject(e);}
+ const promise=request.then(a=>{sharedMidi=a;return a;});
+ pendingMidi=promise;
+ void promise.then(()=>{if(pendingMidi===promise)pendingMidi=null;},()=>{if(pendingMidi===promise)pendingMidi=null;});
+ return promise;
+}
