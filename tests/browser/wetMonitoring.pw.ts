@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("one-button connection with no delayed dry piano in wet monitoring",async({page})=>{
- await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/?native=1");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");
  const peak=()=>page.evaluate(()=>{const n=(window as unknown as {__qaContext:{__qaOutput:AnalyserNode}}).__qaContext.__qaOutput,a=new Float32Array(n.fftSize);n.getFloatTimeDomainData(a);return Math.max(...a.map(Math.abs));});
@@ -14,7 +14,7 @@ test("one-button connection with no delayed dry piano in wet monitoring",async({
  await page.getByLabel("Mode d’écoute").selectOption("off");await page.waitForTimeout(100);expect(await peak()).toBeLessThan(.001);
 });
 test("detect simulated USB feedback and leave output muted",async({page})=>{
- await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/?native=1");
  await page.evaluate(()=>{(window as unknown as {__qaLoopback:boolean}).__qaLoopback=true;});
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await expect(page.getByText("Retour USB détecté : désactive Audio Loopback (C6), puis réessaie.",{exact:true}).first()).toBeVisible();
@@ -23,14 +23,14 @@ test("detect simulated USB feedback and leave output muted",async({page})=>{
  await expect(page.getByRole("button",{name:"Enregistrer",exact:false})).toBeEnabled();
 });
 test("remember a verified connection and reconnect with one tap without repeated setup prompts",async({page})=>{
- await installUsbFixture(page);let prompts=0;page.on("dialog",d=>{prompts++;void d.accept();});await page.goto("/");
+ await installUsbFixture(page);let prompts=0;page.on("dialog",d=>{prompts++;void d.accept();});await page.goto("/?native=1");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");expect(prompts).toBe(1);
  await page.reload();await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");expect(prompts).toBe(1);
  await expect(page.getByText("Audio + MIDI connectés",{exact:true})).toBeVisible();
 });
 test("test tone goes through the actual effects output and confirm piano speakers",async({page})=>{
- await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/?native=1");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");
  await page.getByRole("button",{name:"Tester les enceintes",exact:true}).click();
