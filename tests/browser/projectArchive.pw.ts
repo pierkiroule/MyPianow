@@ -2,7 +2,7 @@ import {test,expect} from "@playwright/test";
 import {readFile} from "node:fs/promises";
 import {installUsbFixture} from "./usbFixture";
 test("creation backup restores an independent copy and exports streaming MP3",async({page})=>{
- await installUsbFixture(page);await page.goto("/");
+ await installUsbFixture(page);await page.goto("/?native=1");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
 
  await page.getByRole("button",{name:"Enregistrer",exact:false}).click();await expect(page.getByRole("button",{name:"Arrêter",exact:false})).toBeVisible();
