@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("record a second independent layer over the first and create a final mix",async({page})=>{
- await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/?native=1");
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await expect(page.getByLabel("Mode d’écoute")).toHaveValue("wet");
  await page.getByRole("button",{name:"Enregistrer",exact:false}).click();await expect(page.getByRole("button",{name:"Arrêter",exact:false})).toBeVisible();await page.waitForTimeout(1000);await page.getByRole("button",{name:"Arrêter",exact:false}).click();
