@@ -10,6 +10,8 @@ import {download} from "../lib/wav";
 import DrumPad from "./DrumPad";
 import TakeEditor from "./TakeEditor";
 import PwaInstall from "./PwaInstall";
+import PianoCapabilityLab from "./PianoCapabilityLab";
+import type {PianoSample,LabProbe} from "./PianoCapabilityLab";
 import {createScore,saveScore,deleteScore,checkpointScore,scoreSnapshot,FX_KEYS,pianoPanic} from "./performance";
 import type {Score,MidiEvent} from "./performance";
 import {restoreDrums} from "./drumEngine";
@@ -61,6 +63,7 @@ export default function RecorderApp(){
  const [fx,setFx]=useState(loadFx),[mode,setMode]=useState<Mode>("idle"),[connected,setConnected]=useState(false),[settings,setSettings]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState("Connecte ton piano en USB."),[seconds,setSeconds]=useState(0),[peak,setPeak]=useState(0),[rawPeak,setRawPeak]=useState(0),[returnPeak,setReturnPeak]=useState(0),[fxPeak,setFxPeak]=useState(0),[returnIssue,setReturnIssue]=useState(""),[speakerTest,setSpeakerTest]=useState<"idle"|"playing"|"question"|"piano"|"other">("idle"),[outputLabel,setOutputLabel]=useState("Sortie audio Android"),[wetLevel,setWetLevel]=useState(()=>{try{const n=Number(localStorage.getItem("pianow-wet-level-v1")||"100");return Number.isFinite(n)?Math.min(150,Math.max(15,n)):100;}catch{return 100;}}),[reduction,setReduction]=useState(0),[sampleBusy,setSampleBusy]=useState(false),[storageInfo,setStorageInfo]=useState(""),[archiveBusy,setArchiveBusy]=useState(false),[latency,setLatency]=useState(loadLatency),[captureSync,setCaptureSync]=useState<number|null>(loadCaptureSync),[autoSync,setAutoSync]=useState(0),[syncInfo,setSyncInfo]=useState(""),[durationLimit,setDurationLimit]=useState(loadDuration);
  const [connectionSteps,setConnectionSteps]=useState(initialConnection),[connectionLog,setConnectionLog]=useState<ConnectionEvent[]>([]),[copyStatus,setCopyStatus]=useState(""),[showLogText,setShowLogText]=useState(false);
  const connectionRef=useRef(initialConnection),autoAttempt=useRef(false);
+ const [capabilityLab,setCapabilityLab]=useState(false),capabilityAbort=useRef<AbortController|null>(null);
  const [layers,setLayers]=useState(readLayers),[layerId,setLayerId]=useState(""),[layerPreview,setLayerPreview]=useState(false),[layerRecording,setLayerRecording]=useState(false);
  const layersRef=useRef(layers),previewSource=useRef<AudioBufferSourceNode|null>(null);
  const [view,setView]=useState<View>("play"),[editId,setEditId]=useState(""),[drumPlaying,setDrumPlaying]=useState(false),[midiInputs,setMidiInputs]=useState<MIDIInput[]>([]),[midiOutputs,setMidiOutputs]=useState<MIDIOutput[]>([]),[midiIn,setMidiIn]=useState(""),[midiStatus,setMidiStatus]=useState("MIDI non vérifié"),[midiOut,setMidiOut]=useState(""),[thru,setThru]=useState(false),[voice,setVoice]=useState<VoiceChoice>("native"),[pedalCC,setPedalCC]=useState(66),[learning,setLearning]=useState(false),[footEnabled,setFootEnabled]=useState(false),[pedalSignal,setPedalSignal]=useState<{cc:number;value:number;channel:number;count:number}|null>(null),[learnCandidate,setLearnCandidate]=useState<number|null>(null),[pedalDown,setPedalDown]=useState(false),[rendering,setRendering]=useState(false),[trace,setTrace]=useState<{at:number;pitch:number;velocity:number}[]>([]);
@@ -174,7 +177,7 @@ export default function RecorderApp(){
  function stopLayerPreview(){if(!session.current?.overdub)rack.current?.stopBacking();const source=previewSource.current;previewSource.current=null;if(source){source.onended=null;try{source.stop();}catch{}source.disconnect();}setLayerPreview(false);}
  function stopPlayer(){stopLayerPreview();playerRef.current?.pause();if(urlRef.current)URL.revokeObjectURL(urlRef.current);urlRef.current="";if(alive.current)setPlayer(null);}
  function listen(mode:MonitorMode|false){const m=mode===false?"off":mode;connectionEvent("fx",m==="off"?"idle":"ok",m==="off"?"Retour coupé.":m==="wet"?"Retour FX autorisé. Destination physique à confirmer.":"Retour complet autorisé.");if(m!=="off")setReturnIssue("");monitoring.current=m;rack.current?.monitoring(m);if(alive.current)setMonitor(m);}
- function revokeAudio(reason=""){connectionEvent("fx",reason?"error":"idle",reason||"Retour coupé.");stopMorphoLoops();if(session.current?.overdub&&state.current==="recording")requestStop("Retour audio interrompu pendant la superposition.");setLayerPreview(false);if(reason)setReturnIssue(reason);if(speakerTestActive.current)setSpeakerTest("idle");speakerTestActive.current=false;++audioGeneration.current;audioSafeRef.current=false;setAudioSafe(false);rack.current?.emergencyMute();monitoring.current="off";setMonitor("off");}
+ function revokeAudio(reason=""){capabilityAbort.current?.abort();connectionEvent("fx",reason?"error":"idle",reason||"Retour coupé.");stopMorphoLoops();if(session.current?.overdub&&state.current==="recording")requestStop("Retour audio interrompu pendant la superposition.");setLayerPreview(false);if(reason)setReturnIssue(reason);if(speakerTestActive.current)setSpeakerTest("idle");speakerTestActive.current=false;++audioGeneration.current;audioSafeRef.current=false;setAudioSafe(false);rack.current?.emergencyMute();monitoring.current="off";setMonitor("off");}
  function authorizeAudio():Promise<boolean>{
   if(audioSafeRef.current)return Promise.resolve(true);if(audioCheck.current)return audioCheck.current;if(session.current||state.current!=="idle"){setReturnIssue("Arrête la prise avant de vérifier le retour audio.");return Promise.resolve(false);}const r=rack.current;if(!r||document.hidden)return Promise.resolve(false);
   const previouslyApproved=!!routeKey.current&&profile.current.approvedRoute===routeKey.current;
@@ -188,6 +191,28 @@ export default function RecorderApp(){
  }
  async function chooseMonitor(m:MonitorMode){if(m==="off"){revokeAudio();setReturnIssue("");return;}try{await ready();}catch(e){setReturnIssue(audioError(e));return;}if(m==="full"&&!confirm("Mode casque : écoute seulement la sortie traitée, sur un casque relié à la sortie du téléphone ou à une interface séparée. Coupe le son direct du piano pour éviter le doublage. Continuer ?"))return;if(!await authorizeAudio())return;stopPlayer();listen(m);const scene=morphosRef.current.find(x=>x.id===activeScene.current);if(scene?.loop)triggerMorpho(scene);}
 
+ function openCapabilityLab(){if(operation.current||state.current!=="idle"||!rack.current)return;stopMorphoLoops();stopPlayer();stopLayerPreview();disableThru();pedal.current?.cancel();setRhythmRequest({seq:++rhythmSequence.current,action:"off"});revokeAudio();setCapabilityLab(true);}
+ function closeCapabilityLab(){capabilityAbort.current?.abort();setCapabilityLab(false);notice("Labo terminé. Réactive les effets quand tu es prêt.");}
+ async function capabilityTask<T>(signal:AbortSignal,task:(r:LiveRack,a:AudioContext,signal:AbortSignal)=>Promise<T>):Promise<T>{
+  if(signal.aborted||document.hidden||operation.current||session.current||state.current!=="idle"||!rack.current)throw Error("Le piano doit être connecté et au repos.");
+  const r=rack.current,ac=new AbortController();capabilityAbort.current=ac;const cancel=()=>ac.abort();signal.addEventListener("abort",cancel,{once:true});operation.current=true;setBusy(true);
+  try{const a=await ready();if(ac.signal.aborted||rack.current!==r||document.hidden)throw Error("Connexion interrompue.");r.emergencyMute();return await task(r,a,ac.signal);}
+  finally{signal.removeEventListener("abort",cancel);if(capabilityAbort.current===ac)capabilityAbort.current=null;operation.current=false;if(alive.current)setBusy(false);}
+ }
+ function capabilityMeasure(signal:AbortSignal,useMidi:boolean,control?:{cc:number;value:number;restore:number}):Promise<PianoSample>{return capabilityTask(signal,async(r,a,abort)=>{
+  const port=midiOutput.current;if(useMidi&&(!port||port.state!=="connected"))throw Error("Sortie MIDI absente.");
+  if(useMidi&&heldNotes.current.size)throw Error("Relâche toutes les touches.");
+  const note=60,channel=15;let started=false,controlSent=false,peak=0,total=0,count=0;
+  const samples=new Float32Array(2048),start=performance.now();
+  const off=()=>{if(started){started=false;try{port?.send([0x80+channel,note,0]);}catch{}}};
+  try{
+   if(useMidi&&port){if(control){port.send([0xb0+channel,control.cc,control.value]);controlSent=true;}port.send([0x90+channel,note,70]);started=true;}
+   while(performance.now()-start<2000){if(abort.aborted||document.hidden||rack.current!==r||a.state!=="running"||useMidi&&port?.state!=="connected")throw Error("Test interrompu : connexion ou page inactive.");if(performance.now()-start>=900)off();for(const n of r.inputMeters){n.getFloatTimeDomainData(samples);for(const v of samples){const x=Math.abs(v);peak=Math.max(peak,x);total+=x*x;count++;}}await new Promise<void>(resolve=>setTimeout(resolve,35));}
+   return {peak,rms:Math.sqrt(total/Math.max(1,count))};
+  }finally{off();if(controlSent&&control)try{port?.send([0xb0+channel,control.cc,control.restore]);}catch{}}
+ });}
+ function capabilityTone(signal:AbortSignal){return capabilityTask(signal,async(r,_a,abort)=>{const stop=()=>r.emergencyMute();abort.addEventListener("abort",stop,{once:true});try{if(!await r.testSpeakers()||abort.aborted)throw Error("Test des enceintes interrompu.");}finally{abort.removeEventListener("abort",stop);}});}
+ function capabilityProbe(signal:AbortSignal):Promise<LabProbe>{return capabilityTask(signal,async(r,_a,abort)=>{const stop=()=>r.emergencyMute();abort.addEventListener("abort",stop,{once:true});try{const result=await r.checkLoopback();if(abort.aborted)throw Error("Test interrompu.");return result;}finally{abort.removeEventListener("abort",stop);}});}
  async function testLiveFx(){
   if(!rack.current||operation.current||state.current!=="idle"||speakerTestActive.current||audioCheck.current)return;
   operation.current=true;setBusy(true);try{
@@ -199,7 +224,7 @@ export default function RecorderApp(){
  }
  async function testPianoSpeakers(){if(!rack.current||operation.current||session.current||state.current!=="idle"||audioCheck.current||speakerTestActive.current)return;const r=rack.current,previous=monitoring.current,gen=audioGeneration.current,route=routeKey.current;speakerTestActive.current=true;setSpeakerTest("playing");setCheckingAudio(true);try{await ready();if(rack.current!==r||gen!==audioGeneration.current)return;r.monitoring("off");const ok=await r.testSpeakers();if(rack.current!==r||gen!==audioGeneration.current||!ok){setSpeakerTest("idle");return;}speakerRoute.current=route;setSpeakerTest("question");}catch(e){setReturnIssue(audioError(e));setSpeakerTest("idle");}finally{speakerTestActive.current=false;setCheckingAudio(false);if(gen===audioGeneration.current&&rack.current===r&&audioSafeRef.current)listen(previous);}}
  function confirmSpeakers(heard:boolean){if(speakerRoute.current!==routeKey.current||document.hidden){setSpeakerTest("idle");return;}if(heard){setSpeakerTest("piano");connectionEvent("fx","ok","Enceintes du piano confirmées par l’utilisateur.");notice("Enceintes du piano confirmées. Appuie sur Tester les FX · écho, puis joue une note courte.");if(monitoring.current==="off")void chooseMonitor("wet");}else{setSpeakerTest("other");revokeAudio("Le son ne sort pas du piano. Sélectionne la sortie USB dans Android, puis reteste.");notice("Sélectionne le piano USB dans Sortie média d’Android. Désactive Bluetooth pour éviter une autre sortie.");}}
- function closeGraph(){connectionEvent("audio","idle","Entrée USB fermée.");stopMorphoLoops();transport.current=null;loopCache.current.clear();stopLayerPreview();
+ function closeGraph(){capabilityAbort.current?.abort();setCapabilityLab(false);connectionEvent("audio","idle","Entrée USB fermée.");stopMorphoLoops();transport.current=null;loopCache.current.clear();stopLayerPreview();
   renderStop.current?.();renderStop.current=null;resumeThru.current=false;disableThru();ramp.current=null;setTransition(0);revokeAudio();const st=stream.current;stream.current=null;st?.getTracks().forEach(t=>t.stop());input.current?.disconnect();input.current=null;rack.current?.dispose();rack.current=null;release.current?.();release.current=null;
   if(alive.current){setConnected(false);setSpeakerTest("idle");setPeak(0);setRawPeak(0);setReturnPeak(0);setFxPeak(0);setReduction(0);rawHold.current={peak:0,time:0};fxHold.current={peak:0,time:0};}
  }
@@ -210,7 +235,7 @@ export default function RecorderApp(){
    const result=authorize?await revealLoopDevices():await listLoopDevices();const d=found(result);notice(d?"Entrée audio détectée.":result.inputs.some(x=>x.label)?"Sélectionne manuellement l’entrée audio de ton instrument.":"Autorise l’accès audio pour identifier les entrées.");
   }catch(e){notice(audioError(e));}finally{operation.current=false;if(alive.current)setBusy(false);}
  }
- function closeSettings(){learnPedal.current=false;learnPressed.current=null;setLearnCandidate(null);setLearning(false);pedal.current?.cancel();setSettings(false);}
+ function closeSettings(){capabilityAbort.current?.abort();setCapabilityLab(false);learnPedal.current=false;learnPressed.current=null;setLearnCandidate(null);setLearning(false);pedal.current?.cancel();setSettings(false);}
  function openSettings(){stopMorphoLoops();stopLayerPreview();pedal.current?.cancel();setSettings(true);if(midiInput.current){setPedalSignal(null);pedal.current?.reset();}if(!rack.current&&!operation.current)void discover();}
  async function connect(auto=false,background=false){
   if(operation.current||state.current!=="idle")return;operation.current=true;setBusy(true);const e=++epoch.current;
@@ -345,7 +370,7 @@ export default function RecorderApp(){
  function slider(k:keyof LiveFx,label:string,suffix:string){return <label className="rec-slider" key={k}><span>{label}<strong>{fx[k]>0&&suffix===" dB"?"+":""}{fx[k]}{suffix}</strong></span><input aria-label={label} type="range" min={limits[k][0]} max={limits[k][1]} step={1} value={fx[k]} disabled={rendering} onChange={e=>update(k,+e.target.value)}/></label>;}
  return <main className="voice-studio simple-studio recorder-studio">
  <header><div><h1>Morpho Piano <i>•°</i></h1><p>Enregistreur audio USB {midiIn?"· MIDI":""}</p></div><button className="gear" aria-label="Configuration USB" aria-expanded={settings} disabled={locked} onClick={()=>settings?closeSettings():openSettings()}>⚙</button></header>
- {settings?<section className="voice-settings mobile-config piano-connection">
+ {settings&&capabilityLab?<PianoCapabilityLab key={profile.current.audio?.name||"piano"} identity={profile.current.audio?.name||"Piano USB"} connected={connected} midiIn={!!midiIn} midiOut={!!midiOut} rawPeak={rawPeak} pedal={pedalSignal?"Dernier MIDI : CC"+pedalSignal.cc+" · valeur "+pedalSignal.value+" · canal "+pedalSignal.channel:"Appuie sur les pédales pour vérifier leurs messages."} onClose={closeCapabilityLab} measure={capabilityMeasure} tone={capabilityTone} probe={capabilityProbe}/>:settings?<section className="voice-settings mobile-config piano-connection">
  <div className="section-head"><h2>Mon piano</h2><button className="connection-close" onClick={closeSettings}>Fermer</button></div>
  <div className="connection-hero"><div className={"connection-orb "+(connected&&midiIn&&monitor!=="off"?"ready":"")} aria-hidden="true">♫</div><h2>{busy||checkingAudio?"Connexion…":connected&&midiIn&&monitor!=="off"?"Prêt à jouer":connected?"Piano connecté":"Branche ton piano"}</h2><p>{connected?stream.current?.getAudioTracks()[0]?.label||"USB":"Connexion USB automatique si autorisée."}</p></div>
  <div className="connection-checklist" aria-label="État de la connexion" aria-live="polite">
@@ -358,6 +383,7 @@ export default function RecorderApp(){
  {connected&&<button className="connection-secondary" disabled={locked} onClick={()=>void testPianoSpeakers()}>Tester les enceintes</button>}
  {speakerTest==="question"&&<div className="connection-help"><strong>Les deux sons sortent-ils du piano ?</strong><div className="connection-answer"><button onClick={()=>confirmSpeakers(true)}>Oui</button><button onClick={()=>confirmSpeakers(false)}>Non</button></div></div>}
  {speakerTest==="other"&&<p className="rec-warning">Dans Android, sélectionne le piano USB comme sortie média, puis réactive les effets.</p>}
+ <button className="connection-secondary" disabled={!connected||locked} onClick={openCapabilityLab}>Tester les capacités de mon piano</button>
  <details className="connection-details"><summary>Journal de connexion · {connectionLog.length}</summary><div className="connection-detail-body">
  <div className="connection-log" aria-label="Journal de connexion">{connectionLog.length?connectionLog.map((e,i)=><div key={i}><time>{e.time}</time><strong>{e.channel}</strong><span className={e.kind==="error"?"log-error":""}>{e.message}</span></div>):<p>Aucun événement.</p>}</div>
  <button disabled={!connectionLog.length} onClick={()=>void copyConnectionLog()}>Copier le journal</button>{copyStatus&&<p role="status">{copyStatus}</p>}{showLogText&&<textarea readOnly aria-label="Journal à copier" value={connectionLog.map(e=>e.time+" ["+e.channel+"] "+e.kind+" · "+e.message).join("\n")} rows={8}/>}
