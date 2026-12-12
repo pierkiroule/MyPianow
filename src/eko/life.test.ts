@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {emptyLearning,newLife,observe,captureMotif,feedback,rhythmDelay,affinityPitch,validateLearning,version,restoreVersion,forget} from "./life";
+import {emptyLearning,newLife,observe,captureMotif,feedback,rhythmDelay,affinityPitch,ekoVelocity,ekoExpression,validateLearning,version,restoreVersion,forget} from "./life";
 import {decodeIdentity} from "./diagnostico";
 describe("Eko local learning",()=>{
  it("counts transitions, rhythm and pedal events without learning while frozen",()=>{const m=emptyLearning(),a={note:60,velocity:60,at:0},b={note:64,velocity:80,at:300};observe(m,a);observe(m,b,a,true);expect(m.observations).toBe(2);expect(m.notes[0]).toBe(1);expect(m.notes[4]).toBe(1);expect(m.transitions[4]).toBe(1);expect(m.rhythm[2]).toBe(1);expect(m.pedals).toBe(1);m.frozen=true;observe(m,b,a);feedback(m,true);expect(m.observations).toBe(2);expect(m.likes).toBe(0);});
@@ -9,3 +9,9 @@ describe("Eko local learning",()=>{
  it("versions, restores and forgets without retaining erased data",()=>{let l=newLife("test");observe(l.memory,{note:60,velocity:60,at:0});l=version(l,"first");observe(l.memory,{note:62,velocity:70,at:300});expect(l.versions[0].memory.observations).toBe(1);l=restoreVersion(l,l.versions[0].id);expect(l.memory.observations).toBe(1);expect(l.versions).toHaveLength(2);l=forget(l,"all");expect(l.memory.observations).toBe(0);expect(l.versions).toHaveLength(0);});
 });
 describe("MIDI identity",()=>{it("decodes the universal reply and rejects unrelated SysEx",()=>{expect(decodeIdentity([240,126,127,6,2,67,0,1,2,3,1,0,0,0,247])).toEqual({manufacturer:"Yamaha",family:"00 01",model:"02 03",revision:"01 00 00 00"});expect(decodeIdentity([240,126,127,6,1,247])).toBeNull();});});
+
+describe("Eko gain and expression",()=>{
+ it("keeps a normally present Eko audible without flattening dynamics",()=>{const soft=ekoVelocity(30,40,1,115,1,true),normal=ekoVelocity(60,40,1,115,1,true);expect(soft).toBeGreaterThan(45);expect(normal).toBeGreaterThan(75);expect(normal).toBeGreaterThan(soft);expect(ekoVelocity(127,100,1,150,1,true)).toBe(127);});
+ it("uses expression instead of a double fade, with velocity fallback",()=>{expect(ekoVelocity(65,50,.25,100,1,true)).toBe(ekoVelocity(65,50,1,100,1,true));expect(ekoExpression(.25,100)).toBe(64);expect(ekoVelocity(65,50,.25,100,1,false)).toBeLessThan(ekoVelocity(65,50,1,100,1,false));expect(ekoExpression(1,0)).toBe(0);expect(ekoVelocity(65,50,1,0,1,false)).toBe(0);});
+ it("keeps companions audible and limits the boost",()=>{expect(ekoVelocity(60,50,1,100,3,true)).toBeGreaterThan(60);expect(ekoVelocity(60,50,1,150,3,true)).toBeGreaterThan(ekoVelocity(60,50,1,100,3,true));});
+});
