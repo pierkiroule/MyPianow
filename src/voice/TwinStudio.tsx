@@ -16,15 +16,16 @@ type ContextWithSink=AudioContext&{setSinkId?:(id:string)=>Promise<void>};
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const noteLabel=(n:number)=>["Do","Do♯","Ré","Ré♯","Mi","Fa","Fa♯","Sol","Sol♯","La","La♯","Si"][n%12]+(Math.floor(n/12)-1);
 const defaultProgress={done:0,total:0,label:""};
+const randomPatina=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 function preferred<T extends {id:string;name?:string|null}>(ports:T[],id:string){return ports.find(p=>p.id===id)?.id||ports.find(p=>/yamaha|clavinova|roland|kawai|casio|piano|usb/i.test(p.name||""))?.id|| (ports.length===1?ports[0].id:"");}
 
 export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void;initialTab?:Tab}){
  const [tab,setTab]=useState<Tab>(initialTab),[items,setItems]=useState<TwinBank[]>([]),[counts,setCounts]=useState<Record<string,number>>({}),[selected,setSelected]=useState(""),[name,setName]=useState("Mon piano"),[quality,setQuality]=useState<Quality>("test"),[channel,setChannel]=useState(1);
- const [previewNote,setPreviewNote]=useState(60),[previewVelocity,setPreviewVelocity]=useState(76),[previewSustain,setPreviewSustain]=useState(false),[scanSeconds,setScanSeconds]=useState(2),[scanFx,setScanFx]=useState<TwinRecipe|"none">("none"),[scanAmount,setScanAmount]=useState(85),[previewSample,setPreviewSample]=useState<TwinSample|null>(null),[previewLevel,setPreviewLevel]=useState<number|null>(null),[previewApproved,setPreviewApproved]=useState("");
+ const [previewNote,setPreviewNote]=useState(60),[previewVelocity,setPreviewVelocity]=useState(76),[previewSustain,setPreviewSustain]=useState(false),[scanSeconds,setScanSeconds]=useState(2),[scanFx,setScanFx]=useState<TwinRecipe|"none">("none"),[scanAmount,setScanAmount]=useState(85),[previewSample,setPreviewSample]=useState<TwinSample|null>(null),[previewLevel,setPreviewLevel]=useState<number|null>(null),[previewApproved,setPreviewApproved]=useState(""),[patinaSeed,setPatinaSeed]=useState(randomPatina),[forgePatinaSeed,setForgePatinaSeed]=useState(randomPatina);
  const [ins,setIns]=useState<MIDIInput[]>([]),[outs,setOuts]=useState<MIDIOutput[]>([]),[midiIn,setMidiIn]=useState(""),[midiOut,setMidiOut]=useState(""),[audioInputs,setAudioInputs]=useState<MediaDeviceInfo[]>([]),[audioOutputs,setAudioOutputs]=useState<MediaDeviceInfo[]>([]),[audioIn,setAudioIn]=useState(""),[sink,setSink]=useState("");
  const [recipe,setRecipe]=useState<TwinRecipe>("felt"),[amount,setAmount]=useState(75),[derivedName,setDerivedName]=useState(""),[job,setJob]=useState<Job|null>(null),[progress,setProgress]=useState<Progress>(defaultProgress),[status,setStatus]=useState("Choisis un instrument ou crée ta première banque."),[confirmed,setConfirmed]=useState(false),[outputTested,setOutputTested]=useState(false),[calibrated,setCalibrated]=useState(""),[localOff,setLocalOff]=useState(false),[playing,setPlaying]=useState(false),[recording,setRecording]=useState(false),[volume,setVolume]=useState(65),[lastTake,setLastTake]=useState<Recording|null>(null),[peak,setPeak]=useState(0);
  const ctx=useRef<ContextWithSink|null>(null),access=useRef<MIDIAccess|null>(null),portIn=useRef<MIDIInput|null>(null),portOut=useRef<MIDIOutput|null>(null),mic=useRef<MediaStream|null>(null),player=useRef<TwinPlayer|null>(null),master=useRef<AudioWorkletNode|null>(null),gain=useRef<GainNode|null>(null),silence=useRef<ConstantSourceNode|null>(null),take=useRef<Take|null>(null),abort=useRef<AbortController|null>(null),alive=useRef(true),operation=useRef(false),playRef=useRef(false),recordStarting=useRef(false),generation=useRef(0),finishPromise=useRef<Promise<void>|null>(null),volumeRef=useRef(volume);
- const calibrationKey=[midiOut,audioIn,channel,previewNote,previewVelocity,previewSustain,scanSeconds].join("|"),approvalKey=[calibrationKey,scanFx,scanAmount].join("|"),current=items.find(b=>b.id===selected),complete=(b:TwinBank)=>counts[b.id]===slots(b).length,completeBanks=items.filter(complete);
+ const calibrationKey=[midiOut,audioIn,channel,previewNote,previewVelocity,previewSustain,scanSeconds].join("|"),approvalKey=[calibrationKey,scanFx,scanAmount,scanFx==="patina"?patinaSeed:0].join("|"),current=items.find(b=>b.id===selected),complete=(b:TwinBank)=>counts[b.id]===slots(b).length,completeBanks=items.filter(complete);
  async function refresh(prefer?:string){const list=await banks(),pairs=await Promise.all(list.map(async b=>[b.id,(await keys(b.id)).size] as const));if(!alive.current)return;setItems(list);setCounts(Object.fromEntries(pairs));setSelected(old=>prefer&&list.some(b=>b.id===prefer)?prefer:list.some(b=>b.id===old)?old:list[0]?.id||"");}
  function notice(message:string){if(alive.current)setStatus(message);}
  async function ready(){let a=ctx.current;if(!a||a.state==="closed"){a=new AudioContext({latencyHint:"interactive"}) as ContextWithSink;ctx.current=a;}if(a.state!=="running")await a.resume();if(a.state!=="running")throw Error("Audio suspendu. Réessaie depuis Chrome.");return a;}
@@ -49,7 +50,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
  }
  function previewPcm(processed:boolean){
   if(!previewSample||calibrated!==calibrationKey)return null;
-  return processed&&scanFx!=="none"?forgeSample(previewSample,"preview",scanFx,scanAmount/100):previewSample;
+  return processed&&scanFx!=="none"?forgeSample(previewSample,"preview",scanFx,scanAmount/100,patinaSeed):previewSample;
  }
  async function audition(processed:boolean){
   const s=previewPcm(processed);if(!s)return;
@@ -72,7 +73,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
   const out=access.current?.outputs.get(midiOut);if(!out){notice("Connecte d’abord le MIDI.");return;}
   const source=(out.name||out.id)+" · "+(audioInputs.find(x=>x.deviceId===audioIn)?.label||audioIn);
   if(existing&&(existing.source!==source||existing.channel!==channel)){notice("Rebranche le même instrument, la même entrée audio et choisis le canal "+existing.channel+" pour reprendre le scan.");return;}
-  const b: TwinBank=existing||{...newBank(name,quality,source,channel),seconds:scanSeconds,...(scanFx==="none"?{}:{recipe:scanFx,amount:scanAmount/100})};
+  const b: TwinBank=existing||{...newBank(name,quality,source,channel),seconds:scanSeconds,...(scanFx==="none"?{}:{recipe:scanFx,amount:scanAmount/100,patinaSeed:scanFx==="patina"?patinaSeed:undefined})};
   if(!confirm("Le piano va jouer seul. Choisis le timbre voulu, vérifie le canal MIDI de réception, relâche les touches et les pédales. Ne joue pas pendant le scan. "+(existing?"Reprends avec exactement le même timbre et niveau.":"L’audio capturé reste sur cet appareil.")+" "+(b.recipe?"Transformation intégrée : "+recipeNames[b.recipe]+" · "+Math.round((b.amount??.75)*100)+" %. ":"")+"Continuer ?"))return;
   await run("scan",async signal=>{
    const a=await ready();assertActive(signal);const unlock=await captureLock();let input:MediaStreamAudioSourceNode|undefined;let stream:MediaStream|undefined;
@@ -82,18 +83,18 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
     stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:audioIn},echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}}});mic.current=stream;assertActive(signal);
     const track=stream.getAudioTracks()[0];if(!track)throw Error("Entrée audio absente.");track.onended=()=>abort.current?.abort();input=a.createMediaStreamSource(stream);await saveBank(b);await refresh(b.id);void navigator.storage?.persist?.().catch(()=>{});
     let done=present.size;for(const slot of remaining){assertActive(signal);setProgress({done,total:plan.length,label:noteLabel(slot.note)+" · vélocité "+slot.velocity+(slot.sustain?" · sustain":" · normal")});
-     const s=await scanNote(a,input,out,b,slot,signal);assertActive(signal);await putSample(b.recipe?forgeSample(s,b.id,b.recipe,b.amount??.75):s);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:"Note conservée"});if(done<plan.length)await wait(500,signal);
+     const s=await scanNote(a,input,out,b,slot,signal);assertActive(signal);await putSample(b.recipe?forgeSample(s,b.id,b.recipe,b.amount??.75,b.patinaSeed):s);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:"Note conservée"});if(done<plan.length)await wait(500,signal);
     }notice("Instrument créé : "+b.name+". Tu peux le jouer ou le métamorphoser.");setTab("forge");setSelected(b.id);
    }finally{input?.disconnect();stream?.getTracks().forEach(t=>{t.onended=null;t.stop();});if(mic.current===stream)mic.current=null;portOut.current=null;unlock();}
   });
  }
  async function forge(existing?:TwinBank){
   const original=existing?items.find(b=>b.id===existing.parent):current;if(!original||!complete(original)){notice("Choisis une banque originale complète.");return;}
-  const b=existing||{...original,id:crypto.randomUUID(),name:derivedName.trim().slice(0,70)||recipeNames[recipe],created:Date.now(),recipe,amount:amount/100,parent:original.id};
+  const b=existing||{...original,id:crypto.randomUUID(),name:derivedName.trim().slice(0,70)||recipeNames[recipe],created:Date.now(),recipe,amount:amount/100,parent:original.id,patinaSeed:recipe==="patina"?forgePatinaSeed:undefined};
   if(!b.recipe)return;
   await run("forge",async signal=>{const plan=slots(b),present=await keys(b.id),remaining=plan.filter(s=>!present.has(sampleId(b.id,s))),quota=await navigator.storage?.estimate?.();
    const example=await getSample(original.id,plan[0]);const required=remaining.length*b.seconds*example.rate*4;if(quota?.quota!==undefined&&quota.usage!==undefined&&quota.quota-quota.usage<required*1.1)throw Error("Espace local insuffisant pour la nouvelle banque.");
-   await saveBank(b);await refresh(b.id);let done=present.size;for(const slot of remaining){assertActive(signal);const sample=await getSample(original.id,slot);const next=forgeSample(sample,b.id,b.recipe!,b.amount??.75);assertActive(signal);await putSample(next);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:noteLabel(slot.note)+" · "+b.name});await wait(0,signal);}
+   await saveBank(b);await refresh(b.id);let done=present.size;for(const slot of remaining){assertActive(signal);const sample=await getSample(original.id,slot);const next=forgeSample(sample,b.id,b.recipe!,b.amount??.75,b.patinaSeed);assertActive(signal);await putSample(next);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:noteLabel(slot.note)+" · "+b.name});await wait(0,signal);}
    notice("Instrument métamorphosé : "+b.name+". L’original est intact.");setSelected(b.id);setTab("play");
   });
  }
@@ -161,6 +162,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
    <button disabled={locked||!midiOut||!audioIn} onClick={()=>void calibrate()}>{previewReady?"Recapturer la note":"Capturer la note test"}</button>
    <label>Matière à intégrer<select value={scanFx} disabled={locked} onChange={e=>{setScanFx(e.target.value as TwinRecipe|"none");setPreviewApproved("");}}><option value="none">Original · sans transformation</option>{Object.entries(recipeNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
    {scanFx!=="none"&&<label>Intensité · {scanAmount}%<input type="range" min="0" max="100" value={scanAmount} disabled={locked} onChange={e=>{setScanAmount(+e.target.value);setPreviewApproved("");}}/></label>}
+   {scanFx==="patina"&&<><small>Marteaux feutrés, microcraquements, frottements et léger flottement de hauteur. Chaque note reçoit un tirage différent, gravé dans son échantillon.</small><button disabled={locked} onClick={()=>{setPatinaSeed(randomPatina());setPreviewApproved("");}}>Nouvelle patine aléatoire</button></>}
    {previewReady&&<><small>Signal capturé : {previewLevel?.toFixed(1)} dBFS · {((previewSample?.pcm.length||0)/2/(previewSample?.rate||1)).toFixed(2)} s</small>
    <div className="twin-tabs"><button disabled={locked} onClick={()=>void audition(false)}>▶ Original</button><button disabled={locked} onClick={()=>void audition(true)}>▶ Résultat</button><button disabled={locked} onClick={exportPreview}>WAV</button></div>
    <small>{previewApproved===approvalKey?"Préécoute effectuée · prêt à scanner":"Écoute le résultat avant de lancer le scan."}</small></>}
@@ -177,6 +179,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
   {tab==="forge"&&<section className="twin-card">
    <h3>Matière sonore</h3><label>Transformation<select disabled={locked} value={recipe} onChange={e=>setRecipe(e.target.value as TwinRecipe)}>{Object.entries(recipeNames).map(([id,label])=><option value={id} key={id}>{label}</option>)}</select></label>
    <label>Intensité · {amount}%<input type="range" min="0" max="100" value={amount} disabled={locked} onChange={e=>setAmount(+e.target.value)}/></label><label>Nom du nouvel instrument<input value={derivedName} placeholder={recipeNames[recipe]} disabled={locked} onChange={e=>setDerivedName(e.target.value)}/></label>
+   {recipe==="patina"&&<><small>Patine aléatoire distincte pour chaque note, conservée à la reprise de fabrication.</small><button disabled={locked} onClick={()=>setForgePatinaSeed(randomPatina())}>Nouveau tirage de patine</button></>}
    <button className="rec-primary" disabled={locked||!current||!complete(current)} onClick={()=>void forge()}>Fabriquer l’instrument</button>
    {current?.parent&&!complete(current)&&<button disabled={locked} onClick={()=>void forge(current)}>Reprendre la fabrication</button>}
    <small>Le grain mécanique est synthétisé et intégré à chaque note. Les effets ne sont pas recalculés pendant le jeu.</small>
