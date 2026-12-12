@@ -185,7 +185,7 @@ export class TwinPlayer{
   if(!this.fast)return selectSlot(this.bank,note,velocity,sustain);
   const candidates=this.warmSlots.filter(s=>s.sustain===sustain&&this.cache.has(sampleId(this.bank.id,s)));
   const list=candidates.length?candidates:this.warmSlots;
-  return list.reduce((best,s)=>Math.abs(s.note-note)*12+Math.abs(s.velocity-velocity)<Math.abs(best.note-note)*12+Math.abs(best.velocity-velocity)?s:best);
+  return list.reduce((best,s)=>Math.abs(s.note-note)*256+Math.abs(s.velocity-velocity)<Math.abs(best.note-note)*256+Math.abs(best.velocity-velocity)?s:best);
  }
  private release(key:string,fast=false){const v=this.voices.get(key);this.voices.delete(key);this.requests.delete(key);this.released.delete(key);if(!v)return;const t=this.ctx.currentTime;v.gain.gain.cancelScheduledValues(t);v.gain.gain.setTargetAtTime(0,t,fast?.012:.045);try{v.source.stop(t+(fast?.06:.22));}catch{}v.released=true;}
  async noteOn(ch:number,note:number,velocity:number){if(this.disposed)return;const key=ch+":"+note;this.release(key,true);const token=++this.seq;this.requests.set(key,token);const actualVelocity=this.soft.has(ch)?Math.max(1,Math.round(velocity*.8)):velocity;const slot=this.readySlot(note,actualVelocity,this.sustain.has(ch));try{const cached=this.cache.get(sampleId(this.bank.id,slot)),b=cached||await this.buffer(slot);if(this.disposed||this.requests.get(key)!==token||this.ctx.state!=="running")return;
