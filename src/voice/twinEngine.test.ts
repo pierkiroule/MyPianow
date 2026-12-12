@@ -39,4 +39,13 @@ describe("Morpho Twin",()=>{
   expect(forgeSample(s,"zero","felt",0).pcm).toEqual(pcm);
   expect(forgeSample(s,"zero","felt",0).pcm).not.toBe(pcm);
  });
+ it("bakes random patina reproducibly with a seed and leaves original intact",()=>{
+  const rate=8000,pcm=new Int16Array(rate*2);
+  for(let i=0;i<rate;i++){pcm[i*2]=pcm[i*2+1]=Math.round(14000*Math.sin(i*.17)*Math.exp(-i/rate));}
+  const slot={note:60,velocity:76,sustain:false},s={...slot,bank:"original",id:sampleId("original",slot),rate,pcm};
+  const copy=pcm.slice(),a=forgeSample(s,"a","patina",.85,123),b=forgeSample(s,"b","patina",.85,123),c=forgeSample(s,"c","patina",.85,456);
+  expect(a.pcm).toEqual(b.pcm);expect(a.pcm).not.toEqual(c.pcm);expect(a.pcm.length).toBe(pcm.length);
+  expect(s.pcm).toEqual(copy);expect(forgeSample(s,"zero","patina",0,456).pcm).toEqual(copy);
+  expect(forgeSample({...s,pcm:new Int16Array(pcm.length)},"silent","patina",1,123).pcm.every(x=>x===0)).toBe(true);
+ });
 });
