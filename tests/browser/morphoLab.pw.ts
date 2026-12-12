@@ -1,18 +1,18 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("create a personal bubble, reorder it, activate it and retain it across restart",async({page})=>{
- await installUsbFixture(page);await page.goto("/");
+ await installUsbFixture(page);await page.goto("/?native=1");
  const nav=page.getByRole("navigation",{name:"Navigation principale"});
  await nav.getByRole("button",{name:"Labo",exact:true}).click();
- await page.getByRole("button",{name:"Nouvelle bulle",exact:false}).click();
+ await page.getByRole("button",{name:"Nouveau nid",exact:false}).click();
  await page.getByRole("textbox",{name:"Nom du Morpho"}).fill("Nébuleuse");
  await page.getByRole("slider",{name:"Espace",exact:true}).fill("75");
  await page.getByRole("slider",{name:"Écho",exact:true}).fill("25");
  await page.getByRole("slider",{name:"Durée de métamorphose"}).fill("3");
- await page.getByRole("button",{name:"Enregistrer la bulle"}).click();
+ await page.getByRole("button",{name:"Enregistrer le nid"}).click();
  const list=page.locator(".morpho-list article");await expect(list).toHaveCount(5);
  await page.getByRole("button",{name:"Monter Nébuleuse"}).click();await expect(list.nth(3)).toContainText("Nébuleuse");
- await nav.getByRole("button",{name:"Jouer",exact:true}).click();
+ await nav.getByRole("button",{name:"Impro",exact:true}).click();
  await page.getByRole("button",{name:"Sélectionner Nébuleuse",exact:true}).click();
  await expect(page.getByRole("button",{name:"Déclencher Nébuleuse",exact:true})).toContainText("Déclencher");
  await page.getByRole("button",{name:"Déclencher Nébuleuse",exact:true}).click();
