@@ -1,0 +1,33 @@
+name: EkoPiano mobile regression
+on:
+  push:
+    branches: [feat/piano-voice]
+    paths:
+      - 'src/App.tsx'
+      - 'src/eko/**'
+      - 'tests/browser/eko-mobile.pw.ts'
+      - '.github/workflows/eko-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: eko-mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/browser/eko-mobile.pw.ts --project=mobile-chromium
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: eko-mobile-test-results
+          path: test-results/
+          retention-days: 7
