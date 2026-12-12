@@ -4,12 +4,12 @@ import type {GrainMaterial,GrainPool} from "./twinGrains";
 
 export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina"|"grains"|"fusion";
 export type FusionLayer={id:string;recipe:Exclude<TwinRecipe,"fusion">|"instrument";amount:number;seed:number;materialId?:string;sourceBank?:string;grainMs?:number;grainDensity?:number};
-export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number;layers?:FusionLayer[];voice?:string};
+export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number;layers?:FusionLayer[];voice?:string;fidelity?:"hd"};
 export type TwinSlot={note:number;velocity:number;sustain:boolean};
 export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array;capturedVelocity?:number};
-interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial};harvest:{key:string;value:GrainMaterial}}
+interface Schema extends DBSchema{attacks:{key:string;value:{id:string;bank:string;rate:number;pcm:Int16Array};indexes:{bank:string}};banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial};harvest:{key:string;value:GrainMaterial}}
 let db:ReturnType<typeof openDB<Schema>>|undefined;
-const database=()=>db??=openDB<Schema>("morpho-twin-v1",3,{upgrade(d,old){if(old<1){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}if(old<2)d.createObjectStore("materials");if(old<3)d.createObjectStore("harvest",{keyPath:"id"});}});
+const database=()=>db??=openDB<Schema>("morpho-twin-v1",4,{upgrade(d,old){if(old<1){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}if(old<2)d.createObjectStore("materials");if(old<3)d.createObjectStore("harvest",{keyPath:"id"});if(old<4)d.createObjectStore("attacks",{keyPath:"id"}).createIndex("bank","bank");}});
 export const banks=async()=> (await (await database()).getAll("banks")).sort((a,b)=>b.created-a.created);
 export const harvest=async()=>await (await database()).getAll("harvest");
 export const saveHarvest=async(m:GrainMaterial)=>{await (await database()).put("harvest",m);};
@@ -19,8 +19,12 @@ export const slots=(b:TwinBank):TwinSlot[]=>[false,true].flatMap(sustain=>b.velo
 export const sampleId=(bank:string,s:TwinSlot)=>[bank,s.note,s.velocity,+s.sustain].join(":");
 export const keys=async(bank:string)=>new Set(await (await database()).getAllKeysFromIndex("samples","bank",bank));
 export const getSample=async(bank:string,s:TwinSlot)=>{const a=await (await database()).get("samples",sampleId(bank,s));if(!a)throw Error("Échantillon manquant.");return a;};
-export const putSample=async(s:TwinSample)=>{await (await database()).put("samples",s);};
-export async function deleteBank(id:string){const d=await database(),tx=d.transaction(["banks","samples","materials"],"readwrite");let c=await tx.objectStore("samples").index("bank").openCursor(id);while(c){await c.delete();c=await c.continue();}await tx.objectStore("banks").delete(id);await tx.objectStore("materials").delete(id);await tx.done;}
+const ATTACK_SECONDS=.30;
+function attackOf(s:TwinSample){return {id:s.id,bank:s.bank,rate:s.rate,pcm:s.pcm.slice(0,Math.min(s.pcm.length,Math.round(s.rate*ATTACK_SECONDS)*2))};}
+export const putSample=async(s:TwinSample)=>{const d=await database(),tx=d.transaction(["samples","attacks"],"readwrite");await tx.objectStore("samples").put(s);await tx.objectStore("attacks").put(attackOf(s));await tx.done;};
+async function getAttack(bank:string,s:TwinSlot){const d=await database(),id=sampleId(bank,s),old=await d.get("attacks",id);if(old)return old;const a=attackOf(await getSample(bank,s));await d.put("attacks",a);return a;}
+export function newHdBank(name:string,source:string,channel:number):TwinBank{return {...newBank(name,"full",source,channel),notes:Array.from({length:88},(_,i)=>21+i),velocities:[32,64,96,120],seconds:8,fidelity:"hd"};}
+export async function deleteBank(id:string){const d=await database(),tx=d.transaction(["banks","samples","materials","attacks"],"readwrite");let c=await tx.objectStore("samples").index("bank").openCursor(id);while(c){await c.delete();c=await c.continue();}let a=await tx.objectStore("attacks").index("bank").openCursor(id);while(a){await a.delete();a=await a.continue();}await tx.objectStore("banks").delete(id);await tx.objectStore("materials").delete(id);await tx.done;}
 export function newBank(name:string,quality:"test"|"express"|"full",source:string,channel:number):TwinBank{
  const notes=quality==="test"?[48,60,72,84]:quality==="full"?Array.from({length:88},(_,i)=>21+i):Array.from(new Set([...Array.from({length:22},(_,i)=>21+i*4),108]));
  return {id:crypto.randomUUID(),name:name.trim().slice(0,70)||"Mon piano",created:Date.now(),notes,velocities:quality==="test"?[48,100]:[32,76,116],seconds:quality==="test"?2:4,channel,source};
@@ -71,7 +75,7 @@ async function captureNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b:Twi
 }
 export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b:TwinBank,slot:TwinSlot,signal:AbortSignal,onRetry?:(velocity:number)=>void):Promise<TwinSample>{
  const velocities=[slot.velocity,Math.max(1,Math.round(slot.velocity*.85)),Math.max(1,Math.round(slot.velocity*.7)),Math.max(1,Math.round(slot.velocity*.55))].filter((v,i,a)=>a.indexOf(v)===i);
- for(let i=0;i<velocities.length;i++){assertActive(signal);try{return await captureNote(ctx,input,out,b,slot,signal,velocities[i]);}catch(e){if(!(e instanceof CaptureClippingError)||i===velocities.length-1)throw e;onRetry?.(velocities[i+1]);await wait(700,signal);}}
+ for(let i=0;i<velocities.length;i++){assertActive(signal);try{return await captureNote(ctx,input,out,b,slot,signal,velocities[i]);}catch(e){if(!(e instanceof CaptureClippingError)||b.fidelity==="hd"||i===velocities.length-1)throw e;onRetry?.(velocities[i+1]);await wait(700,signal);}}
  throw new CaptureClippingError();
 }
 export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre",grains:"Patine · matière importée",fusion:"Fusion · plusieurs matières"};
@@ -169,13 +173,14 @@ export async function fuseSample(source:TwinSample,bank:string,layers:PreparedLa
  }
  return {...sample,bank,id:sampleId(bank,source)};
 }
-type Voice={source:AudioBufferSourceNode;gain:GainNode;started:number;released:boolean};
+type Voice={source:AudioBufferSourceNode;gain:GainNode;started:number;released:boolean;tail?:AudioBufferSourceNode;attackGain?:GainNode;tailGain?:GainNode;ratio:number};
 export class TwinPlayer{
- private cache=new Map<string,AudioBuffer>();private pending=new Map<string,Promise<AudioBuffer>>();private voices=new Map<string,Voice>();private tails=new Set<Voice>();private requests=new Map<string,number>();private released=new Set<string>();private sustain=new Set<number>();private soft=new Set<number>();private seq=0;private disposed=false;private bytes=0;private warmSlots:TwinSlot[]=[];private fast=false;
+ private attacks=new Map<string,AudioBuffer>();private cache=new Map<string,AudioBuffer>();private pending=new Map<string,Promise<AudioBuffer>>();private voices=new Map<string,Voice>();private tails=new Set<Voice>();private requests=new Map<string,number>();private released=new Set<string>();private sustain=new Set<number>();private soft=new Set<number>();private seq=0;private disposed=false;private bytes=0;private warmSlots:TwinSlot[]=[];private fast=false;
  constructor(private ctx:AudioContext,private output:AudioNode,private bank:TwinBank,private onError:(message:string)=>void){}
+ private pcmBuffer(a:{rate:number;pcm:Int16Array}){const b=this.ctx.createBuffer(2,a.pcm.length/2,a.rate);for(let c=0;c<2;c++){const ch=b.getChannelData(c);for(let i=0;i<ch.length;i++)ch[i]=a.pcm[i*2+c]/32768;}return b;}
  private async buffer(s:TwinSlot){const id=sampleId(this.bank.id,s),old=this.cache.get(id);if(old){this.cache.delete(id);this.cache.set(id,old);return old;}let p=this.pending.get(id);if(!p){p=getSample(this.bank.id,s).then(a=>{if(this.disposed)throw Error("Instrument fermé.");const b=this.ctx.createBuffer(2,a.pcm.length/2,a.rate);for(let c=0;c<2;c++){const ch=b.getChannelData(c);for(let i=0;i<ch.length;i++)ch[i]=a.pcm[i*2+c]/32768;}const bytes=b.length*8;while(this.bytes+bytes>96*1024*1024&&this.cache.size){const key=this.cache.keys().next().value!;this.bytes-=this.cache.get(key)!.length*8;this.cache.delete(key);}this.cache.set(id,b);this.bytes+=bytes;return b;}).finally(()=>this.pending.delete(id));this.pending.set(id,p);}return p;}
  async warm(progress:(n:number,total:number)=>void,signal:AbortSignal,fast=false){
-  this.fast=fast;const plan=slots(this.bank),example=await getSample(this.bank.id,plan[0]);assertActive(signal);
+  this.fast=fast&&this.bank.fidelity!=="hd";const plan=slots(this.bank);if(this.bank.fidelity==="hd"){let done=0;for(const s of plan){assertActive(signal);const a=await getAttack(this.bank.id,s);assertActive(signal);this.attacks.set(sampleId(this.bank.id,s),this.pcmBuffer(a));progress(++done,plan.length);}return {loaded:done,total:plan.length};}const example=await getSample(this.bank.id,plan[0]);assertActive(signal);
   const bytesPerSlot=Math.max(example.pcm.length*4,Math.ceil(this.bank.seconds*example.rate*8)),max=Math.max(2,Math.floor(92*1024*1024/bytesPerSlot));
   let list=plan;
   if(plan.length>max){const evenly=(values:number[],count:number)=>count>=values.length?values:count===1?[values[Math.floor(values.length/2)]]:Array.from({length:count},(_,i)=>values[Math.round(i*(values.length-1)/(count-1))]);
@@ -195,12 +200,24 @@ export class TwinPlayer{
   const list=candidates.length?candidates:this.warmSlots;
   return list.reduce((best,s)=>Math.abs(s.note-note)*256+Math.abs(s.velocity-velocity)<Math.abs(best.note-note)*256+Math.abs(best.velocity-velocity)?s:best);
  }
- private release(key:string,fast=false){const v=this.voices.get(key);this.voices.delete(key);this.requests.delete(key);this.released.delete(key);if(!v)return;const t=this.ctx.currentTime;v.gain.gain.cancelScheduledValues(t);v.gain.gain.setTargetAtTime(0,t,fast?.012:.045);try{v.source.stop(t+(fast?.06:.22));}catch{}v.released=true;}
- async noteOn(ch:number,note:number,velocity:number){if(this.disposed)return;const key=ch+":"+note;this.release(key,true);const token=++this.seq;this.requests.set(key,token);const actualVelocity=this.soft.has(ch)?Math.max(1,Math.round(velocity*.8)):velocity;const slot=this.readySlot(note,actualVelocity,this.sustain.has(ch));try{const cached=this.cache.get(sampleId(this.bank.id,slot)),b=cached||await this.buffer(slot);if(this.disposed||this.requests.get(key)!==token||this.ctx.state!=="running")return;
-  if(this.tails.size>=48){const old=[...this.tails].sort((a,b)=>a.started-b.started)[0];for(const [k,v] of this.voices)if(v===old){this.voices.delete(k);this.requests.delete(k);this.released.delete(k);}try{old.source.stop();}catch{}}
-  const source=this.ctx.createBufferSource(),gain=this.ctx.createGain();source.buffer=b;source.playbackRate.value=2**((note-slot.note)/12);gain.gain.value=Math.max(.12,Math.min(1.65,(actualVelocity/slot.velocity)**.75))*.6;source.connect(gain).connect(this.output);const v={source,gain,started:this.ctx.currentTime,released:false};this.voices.set(key,v);this.tails.add(v);source.onended=()=>{this.tails.delete(v);source.disconnect();gain.disconnect();if(this.voices.get(key)===v){this.voices.delete(key);this.requests.delete(key);this.released.delete(key);}};source.start();
+ private stopVoice(v:Voice,at=0){try{v.source.stop(at);}catch{}try{v.tail?.stop(at);}catch{}}
+ private cleanupVoice(v:Voice,key:string){this.tails.delete(v);v.source.disconnect();v.tail?.disconnect();v.attackGain?.disconnect();v.tailGain?.disconnect();v.gain.disconnect();if(this.voices.get(key)===v){this.voices.delete(key);this.requests.delete(key);this.released.delete(key);}}
+ private release(key:string,fast=false){const v=this.voices.get(key);this.voices.delete(key);this.requests.delete(key);this.released.delete(key);if(!v)return;const t=this.ctx.currentTime,note=Number(key.split(":")[1]),decay=fast?.012:this.bank.fidelity==="hd"?.065+(108-note)/88*.095:.045;v.gain.gain.cancelScheduledValues(t);v.gain.gain.setTargetAtTime(0,t,decay);v.released=true;this.stopVoice(v,t+decay*5);}
+ async noteOn(ch:number,note:number,velocity:number){if(this.disposed)return;const key=ch+":"+note;this.release(key,true);const token=++this.seq;this.requests.set(key,token);const actualVelocity=this.soft.has(ch)?Math.max(1,Math.round(velocity*.8)):velocity;const slot=this.readySlot(note,actualVelocity,this.sustain.has(ch)),id=sampleId(this.bank.id,slot);try{
+  const cached=this.cache.get(id),attack=this.attacks.get(id),b=cached||attack||await this.buffer(slot);if(this.disposed||this.requests.get(key)!==token||this.ctx.state!=="running")return;
+  if(this.tails.size>=48){const old=[...this.tails].sort((a,b)=>a.started-b.started)[0];for(const [k,v] of this.voices)if(v===old){this.voices.delete(k);this.requests.delete(k);this.released.delete(k);}this.stopVoice(old);}
+  const source=this.ctx.createBufferSource(),gain=this.ctx.createGain(),ratio=2**((note-slot.note)/12);source.buffer=b;source.playbackRate.value=ratio;gain.gain.value=Math.max(.08,Math.min(1.65,(actualVelocity/slot.velocity)**1.1))*.6;
+  gain.connect(this.output);const v:Voice={source,gain,started:this.ctx.currentTime,released:false,ratio};this.voices.set(key,v);this.tails.add(v);
+  if(!cached&&attack){const ag=this.ctx.createGain();v.attackGain=ag;source.connect(ag).connect(gain);source.onended=()=>{source.disconnect();ag.disconnect();if(!v.tail)this.cleanupVoice(v,key);};source.start(v.started);
+   // All attacks are resident; stream the exact full sample and crossfade at the same playback position.
+   void this.buffer(slot).then(full=>{if(this.disposed||v.released||this.voices.get(key)!==v||this.ctx.state!=="running")return;
+    const now=this.ctx.currentTime,at=Math.max(now+.005,v.started+.01),offset=(at-v.started)*ratio,remain=b.duration/ratio-(at-v.started);
+    if(remain<.012||offset>=full.duration){this.onError("Lecture disque trop lente : une fin de note a été tronquée.");return;}
+    const tail=this.ctx.createBufferSource(),tg=this.ctx.createGain(),fade=Math.min(.025,remain*.8);tail.buffer=full;tail.playbackRate.value=ratio;tg.gain.setValueAtTime(0,at);tg.gain.linearRampToValueAtTime(1,at+fade);ag.gain.setValueAtTime(1,at);ag.gain.linearRampToValueAtTime(0,at+fade);tail.connect(tg).connect(gain);v.tail=tail;v.tailGain=tg;tail.onended=()=>this.cleanupVoice(v,key);tail.start(at,offset);
+   }).catch(e=>{if(!this.disposed&&!v.released)this.onError((e as Error).message);});
+  }else{source.connect(gain);source.onended=()=>this.cleanupVoice(v,key);source.start(v.started);}
  }catch(e){if(!this.disposed)this.onError((e as Error).message);}}
  message(data:number[]){const [s,p,v]=data,kind=s&240,ch=s&15,key=ch+":"+p;if(kind===144&&v>0){void this.noteOn(ch,p,v);}else if(kind===128||kind===144){if(this.sustain.has(ch))this.released.add(key);else this.release(key);}else if(kind===176&&p===64){if(v>=64)this.sustain.add(ch);else{this.sustain.delete(ch);for(const k of [...this.released])if(k.startsWith(ch+":"))this.release(k);}}else if(kind===176&&p===67){if(v>=64)this.soft.add(ch);else this.soft.delete(ch);}else if(kind===176&&(p===120||p===123||p===121))this.panic();}
- panic(){this.requests.clear();this.released.clear();this.sustain.clear();this.soft.clear();this.voices.clear();for(const v of this.tails)try{v.source.stop();}catch{}this.tails.clear();}
- dispose(){this.disposed=true;this.panic();this.cache.clear();this.bytes=0;}
+ panic(){this.requests.clear();this.released.clear();this.sustain.clear();this.soft.clear();this.voices.clear();for(const v of this.tails)this.stopVoice(v);this.tails.clear();}
+ dispose(){this.disposed=true;this.panic();this.cache.clear();this.attacks.clear();this.bytes=0;}
 }
