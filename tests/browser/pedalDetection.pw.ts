@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 import {installUsbFixture} from "./usbFixture";
 test("detect and learn pedal with MIDI input only, preserve Local Control and launch a Morpho",async({page})=>{
- await installUsbFixture(page);await page.goto("/");
+ await installUsbFixture(page);await page.goto("/?native=1");
  await page.evaluate(()=>{const w=window as unknown as {__qaMidi:EventTarget&{id:string}};Object.defineProperty(navigator,"requestMIDIAccess",{configurable:true,value:async()=>({inputs:new Map([[w.__qaMidi.id,w.__qaMidi]]),outputs:new Map(),onstatechange:null})});});
  await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
  await expect(page.getByRole("button",{name:"Enregistrer",exact:false})).toBeEnabled();await page.getByRole("button",{name:"Configuration USB",exact:true}).click();
