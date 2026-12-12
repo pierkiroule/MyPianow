@@ -2,19 +2,19 @@ import {test,expect} from "@playwright/test";
 import {readFile} from "node:fs/promises";
 import {installUsbFixture} from "./usbFixture";
 test("drum pads and sequencer share pattern and the rhythm is present in the recorded WAV",async({page})=>{
- await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/");
+ await installUsbFixture(page);page.on("dialog",d=>void d.accept());await page.goto("/?native=1");
  const nav=page.getByRole("navigation",{name:"Navigation principale"});const drums=page.getByRole("region",{name:"Drum Pad"});await page.getByRole("button",{name:/^Rythme (↗|· en cours)$/}).click();
  await expect(drums.getByRole("button",{name:"Pad Kick",exact:true})).toBeEnabled();
  await drums.getByRole("button",{name:"Séquenceur",exact:true}).click();
  await drums.getByRole("button",{name:"Kick pas 1",exact:true}).click();
  await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
- await nav.getByRole("button",{name:"Jouer",exact:true}).click();await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
+ await nav.getByRole("button",{name:"Impro",exact:true}).click();await page.getByRole("button",{name:"Connecter le piano",exact:true}).click();
 await expect(page.getByRole("button",{name:"Enregistrer",exact:false})).toBeEnabled();await page.getByRole("button",{name:/^Rythme (↗|· en cours)$/}).click();
  await drums.getByRole("button",{name:"Séquenceur",exact:true}).click();
  await expect(drums.getByRole("button",{name:"Kick pas 1",exact:true})).toHaveAttribute("aria-pressed","true");
  // No piano signal: any nonzero PCM in the take must originate from the pads.
  await page.evaluate(()=>{(window as unknown as {__qaContext:{__qaPiano:GainNode}}).__qaContext.__qaPiano.gain.value=0;});
- await nav.getByRole("button",{name:"Jouer",exact:true}).click();await page.getByRole("button",{name:"Enregistrer",exact:false}).click();
+ await nav.getByRole("button",{name:"Impro",exact:true}).click();await page.getByRole("button",{name:"Enregistrer",exact:false}).click();
  await expect(page.getByRole("button",{name:"Arrêter",exact:false})).toBeVisible();await page.getByRole("button",{name:/^Rythme (↗|· en cours)$/}).click();
  await drums.getByRole("button",{name:"Jouer rythme",exact:false}).click();
  await expect(drums.getByRole("button",{name:"Stop rythme",exact:false})).toBeVisible();
