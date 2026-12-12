@@ -1,7 +1,7 @@
 import {openDB,type DBSchema} from "idb";
 
-export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics";
-export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string};
+export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina";
+export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number};
 export type TwinSlot={note:number;velocity:number;sustain:boolean};
 export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array};
 interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}}}
@@ -60,8 +60,54 @@ export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b
   return packSample(channels,rate,b.id,slot);
  }finally{reset();try{input.disconnect(node);}catch{}node.disconnect();silent.disconnect();node.port.close();}
 }
-export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique"};
-export function forgeSample(s:TwinSample,bank:string,recipe:TwinRecipe,amount:number):TwinSample{
+export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre"};
+// Organic texture baked offline. A bank seed gives repeatable previews and
+// resumable scans, while the note, velocity and pedal give distinct grains.
+export function patinaPcm(s:TwinSample,amount:number,bankSeed=0):Int16Array{
+ const a=Math.max(0,Math.min(1,amount)),n=s.pcm.length/2,rate=s.rate,pcm=new Int16Array(s.pcm.length);
+ if(!a)return s.pcm.slice();
+ let seed=(Math.imul(s.note+1,73856093)^Math.imul(s.velocity+1,19349663)^(s.sustain?83492791:0)^bankSeed)>>>0;
+ const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ type Grain={at:number;frames:number;level:number;pan:number;kind:number;freq:number;phase:number};
+ const grains:Grain[]=[];
+ function grain(at:number,kind:number,level:number){
+  const seconds=kind===0?.025+rnd()*.035:kind===1?.003+rnd()*.012:.04+rnd()*.11;
+  grains.push({at:Math.max(0,Math.floor(at)),frames:Math.max(1,Math.floor(seconds*rate)),level,pan:rnd()*.9+.05,kind,freq:kind===0?180+rnd()*450:kind===1?1500+rnd()*3500:350+rnd()*600,phase:rnd()*Math.PI*2});
+ }
+ // Muted hammer and felt friction at the attack, sparse later wood/paper clicks.
+ grain(rate*.003,0,.7);grain(rate*.014,2,.45);
+ for(let t=.10+rnd()*.22;t<n/rate-.04;t+=.13+(-Math.log(Math.max(.00001,rnd())))/(.4+2.6*a))grain(t*rate,rnd()<.65?1:2,.15+rnd()*.4);
+ grains.sort((x,y)=>x.at-y.at);
+ const active:Grain[]=[];let cursor=0,lowL=0,lowR=0,noiseLow=0,prevNoise=0,env=0,readAt=0;
+ const alpha=1-Math.exp(-2*Math.PI*Math.min(rate*.4,5000-3100*a)/rate),smooth=1-Math.exp(-1/(rate*.018));
+ const phase=rnd()*Math.PI*2,phase2=rnd()*Math.PI*2;
+ let peak=0;for(let i=0;i<s.pcm.length;i++)peak=Math.max(peak,Math.abs(s.pcm[i])/32768);
+ const artifactScale=Math.min(.09,peak*.16)*a;
+ for(let i=0;i<n;i++){
+  const drift=a*(.0028*Math.sin(2*Math.PI*.65*i/rate+phase)+.0008*Math.sin(2*Math.PI*5.2*i/rate+phase2));
+  readAt+=1+drift;const pos=Math.max(0,Math.min(n-1,readAt-1)),j=Math.floor(pos),k=Math.min(n-1,j+1),f=pos-j;
+  const l=(s.pcm[j*2]*(1-f)+s.pcm[k*2]*f)/32768,r=(s.pcm[j*2+1]*(1-f)+s.pcm[k*2+1]*f)/32768;
+  lowL+=alpha*(l-lowL);lowR+=alpha*(r-lowR);
+  env+=smooth*(Math.max(Math.abs(l),Math.abs(r))-env);
+  while(cursor<grains.length&&grains[cursor].at<=i)active.push(grains[cursor++]);
+  const noise=2*rnd()-1;noiseLow+=.12*(noise-noiseLow);const high=noise-prevNoise;prevNoise=noise;
+  let left=0,right=0;
+  for(let g=active.length-1;g>=0;g--){
+   const e=active[g],age=i-e.at;if(age>=e.frames){active.splice(g,1);continue;}
+   const u=age/e.frames,shape=Math.sin(Math.PI*u)*Math.exp(-3*u),tone=Math.sin(2*Math.PI*e.freq*age/rate+e.phase);
+   const texture=e.kind===0?.7*tone+.3*noiseLow:e.kind===1?.6*high+.4*tone:.85*noiseLow+.15*tone;
+   const v=shape*e.level*texture;left+=v*Math.sqrt(1-e.pan);right+=v*Math.sqrt(e.pan);
+  }
+  const life=Math.min(1,env/Math.max(.0001,peak*.10)+(i<rate*.07?.35:0));
+  const edge=Math.min(1,(i+1)/(rate*.0015),(n-i)/(rate*.025));
+  const sat=(x:number)=>Math.tanh(x*(1+.35*a))/(1+.15*a);
+  const x=sat(l*(1-a*.7)+lowL*a*.7)+left*artifactScale*life,y=sat(r*(1-a*.7)+lowR*a*.7)+right*artifactScale*life;
+  pcm[i*2]=Math.round(Math.max(-1,Math.min(1,x*edge))*32767);pcm[i*2+1]=Math.round(Math.max(-1,Math.min(1,y*edge))*32767);
+ }
+ return pcm;
+}
+export function forgeSample(s:TwinSample,bank:string,recipe:TwinRecipe,amount:number,patinaSeed=0):TwinSample{
+ if(recipe==="patina")return {...s,bank,id:sampleId(bank,s),pcm:patinaPcm(s,amount,patinaSeed)};
  const a=Math.max(0,Math.min(1,amount));if(a===0)return {...s,bank,id:sampleId(bank,s),pcm:s.pcm.slice()};const n=s.pcm.length/2,pcm=new Int16Array(s.pcm.length),rate=s.rate,alpha=1-Math.exp(-2*Math.PI*(1200+(1-a)*9500)/rate);
  let seed=(s.note*131+s.velocity*17+1)>>>0;
  for(let c=0;c<2;c++){let low=0,hold=0,prevNoise=0;const step=Math.max(1,Math.round(a*6)),bits=2**Math.round(15-a*8);
