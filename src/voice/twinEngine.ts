@@ -6,7 +6,7 @@ export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina"|"g
 export type FusionLayer={id:string;recipe:Exclude<TwinRecipe,"fusion">|"instrument";amount:number;seed:number;materialId?:string;sourceBank?:string;grainMs?:number;grainDensity?:number};
 export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number;layers?:FusionLayer[];voice?:string};
 export type TwinSlot={note:number;velocity:number;sustain:boolean};
-export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array};
+export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array;capturedVelocity?:number};
 interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial};harvest:{key:string;value:GrainMaterial}}
 let db:ReturnType<typeof openDB<Schema>>|undefined;
 const database=()=>db??=openDB<Schema>("morpho-twin-v1",3,{upgrade(d,old){if(old<1){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}if(old<2)d.createObjectStore("materials");if(old<3)d.createObjectStore("harvest",{keyPath:"id"});}});
@@ -29,24 +29,27 @@ export function selectSlot(b:TwinBank,note:number,velocity:number,sustain:boolea
  const nearest=(values:number[],target:number)=>values.reduce((a,v)=>Math.abs(v-target)<Math.abs(a-target)?v:a);
  return {note:nearest(b.notes,note),velocity:nearest(b.velocities,velocity),sustain};
 }
+export class CaptureClippingError extends Error{constructor(){super("Saturation USB réelle. Réduis le niveau audio USB du piano, puis reprends la capture.");this.name="CaptureClippingError";}}
 export function packSample(channels:Float32Array[],rate:number,bank:string,slot:TwinSlot):TwinSample{
  let peak=0,first=-1,noisePower=0;const n=channels[0].length,baseline=Math.min(n,Math.round(rate*.08));
  for(let i=0;i<baseline;i++)noisePower+=(channels[0][i]**2+channels[1][i]**2)/2;
  const noise=Math.sqrt(noisePower/Math.max(1,baseline));
  for(let i=baseline;i<n;i++)peak=Math.max(peak,Math.abs(channels[0][i]),Math.abs(channels[1][i]));
  if(!Number.isFinite(peak)||peak<Math.max(.0005,noise*5))throw Error("Aucun son distinct du bruit détecté. Vérifie le timbre, le canal MIDI et l’entrée audio.");
- if(peak>=.995)throw Error("Entrée saturée. Baisse le niveau de capture.");
+ // A high peak is not necessarily clipping. Detect repeated full-scale samples or out-of-range floats.
+ for(const ch of channels){let run=0,hits=0;for(let i=baseline;i<n;i++){const value=Math.abs(ch[i]);if(value>1.0001)throw new CaptureClippingError();if(value>=.9999){hits++;if(++run>=3)throw new CaptureClippingError();}else run=0;}if(hits>=8)throw new CaptureClippingError();}
+ const trim=peak>.95?.95/peak:1;
  const threshold=Math.max(.00025,peak*.003,noise*5);
  for(let i=baseline;i<n;i++)if(Math.max(Math.abs(channels[0][i]),Math.abs(channels[1][i]))>=threshold){first=i;break;}
  if(first<0)throw Error("Attaque non détectée.");
  const start=Math.max(0,first-Math.round(rate*.003)),pcm=new Int16Array((n-start)*2);
- for(let i=start;i<n;i++){const fade=Math.min(1,(n-i)/Math.max(1,rate*.03));for(let c=0;c<2;c++)pcm[(i-start)*2+c]=Math.round(Math.max(-1,Math.min(1,channels[c][i]*fade))*32767);}
+ for(let i=start;i<n;i++){const fade=Math.min(1,(n-i)/Math.max(1,rate*.03));for(let c=0;c<2;c++)pcm[(i-start)*2+c]=Math.round(Math.max(-1,Math.min(1,channels[c][i]*fade*trim))*32767);}
  return {...slot,id:sampleId(bank,slot),bank,rate,pcm};
 }
 const abortError=()=>new DOMException("Interrompu. Les notes déjà capturées sont conservées.","AbortError");
 export function assertActive(signal:AbortSignal){if(signal.aborted||document.hidden)throw abortError();}
 export function wait(ms:number,signal:AbortSignal){return new Promise<void>((resolve,reject)=>{if(signal.aborted){reject(abortError());return;}const cancel=()=>{clearTimeout(timer);reject(abortError());};const timer=setTimeout(()=>{signal.removeEventListener("abort",cancel);resolve();},ms);signal.addEventListener("abort",cancel,{once:true});});}
-export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b:TwinBank,slot:TwinSlot,signal:AbortSignal){
+async function captureNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b:TwinBank,slot:TwinSlot,signal:AbortSignal,velocity:number){
  assertActive(signal);if(out.state!=="connected"||ctx.state!=="running")throw Error("Connexion interrompue.");
  const rate=ctx.sampleRate,n=Math.round(b.seconds*rate),channels=[new Float32Array(n),new Float32Array(n)],channel=b.channel-1;
  const node=new AudioWorkletNode(ctx,"morpho-loop-capture",{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});
@@ -58,13 +61,18 @@ export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b
    const cancel=()=>finish(abortError()),timeout=setTimeout(()=>finish(Error("Capture USB sans réponse.")),(b.seconds+4)*1000);
    signal.addEventListener("abort",cancel,{once:true});node.onprocessorerror=()=>finish(Error("Capture audio interrompue."));
    const id=crypto.randomUUID();
-   node.port.onmessage=e=>{const d=e.data;if(d.id!==id)return;try{assertActive(signal);if(out.state!=="connected"||ctx.state!=="running")throw Error("Connexion interrompue.");if(d.started&&!started){started=true;noteStart=setTimeout(()=>{try{assertActive(signal);out.send([0xb0|channel,64,slot.sustain?127:0]);out.send([0x90|channel,slot.note,slot.velocity]);noteOff=setTimeout(()=>{try{out.send([0x80|channel,slot.note,0]);}catch{}},slot.sustain?450:Math.max(600,b.seconds*1000-850));}catch(e){finish(e);}},150);}
+   node.port.onmessage=e=>{const d=e.data;if(d.id!==id)return;try{assertActive(signal);if(out.state!=="connected"||ctx.state!=="running")throw Error("Connexion interrompue.");if(d.started&&!started){started=true;noteStart=setTimeout(()=>{try{assertActive(signal);out.send([0xb0|channel,64,slot.sustain?127:0]);out.send([0x90|channel,slot.note,velocity]);noteOff=setTimeout(()=>{try{out.send([0x80|channel,slot.note,0]);}catch{}},slot.sustain?450:Math.max(600,b.seconds*1000-850));}catch(e){finish(e);}},150);}
     if(d.channels){const count=d.channels[0].length;if(offset+count>n)throw Error("Bloc audio invalide.");for(let c=0;c<2;c++)channels[c].set(d.channels[c],offset);offset+=count;}if(d.done)finish();
    }catch(e){finish(e);}};
    try{assertActive(signal);node.port.postMessage({type:"start",id,frame:Math.ceil((ctx.currentTime+.12)*rate),frames:n});}catch(e){finish(e);}
   });
-  return packSample(channels,rate,b.id,slot);
+  return {...packSample(channels,rate,b.id,slot),capturedVelocity:velocity};
  }finally{reset();try{input.disconnect(node);}catch{}node.disconnect();silent.disconnect();node.port.close();}
+}
+export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b:TwinBank,slot:TwinSlot,signal:AbortSignal,onRetry?:(velocity:number)=>void):Promise<TwinSample>{
+ const velocities=[slot.velocity,Math.max(1,Math.round(slot.velocity*.85)),Math.max(1,Math.round(slot.velocity*.7)),Math.max(1,Math.round(slot.velocity*.55))].filter((v,i,a)=>a.indexOf(v)===i);
+ for(let i=0;i<velocities.length;i++){assertActive(signal);try{return await captureNote(ctx,input,out,b,slot,signal,velocities[i]);}catch(e){if(!(e instanceof CaptureClippingError)||i===velocities.length-1)throw e;onRetry?.(velocities[i+1]);await wait(700,signal);}}
+ throw new CaptureClippingError();
 }
 export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre",grains:"Patine · matière importée",fusion:"Fusion · plusieurs matières"};
 // Organic texture baked offline. A bank seed gives repeatable previews and
