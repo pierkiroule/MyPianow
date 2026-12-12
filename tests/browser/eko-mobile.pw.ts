@@ -13,52 +13,36 @@ test.beforeEach(async({page})=>{
  });
  await page.goto("/");
 });
-async function start(page:import("@playwright/test").Page){
- await page.getByRole("button",{name:"Relier mon piano",exact:true}).click();
- await page.getByRole("button",{name:"Relier mon piano",exact:true}).click();
- await expect(page.getByText("Entrée et sortie MIDI reconnues")).toBeVisible();
- await page.evaluate(()=>{const w=window as unknown as {ekoPlay:(d:number[])=>void};w.ekoPlay([144,60,80]);w.ekoPlay([128,60,64]);});
- await page.getByRole("button",{name:"Envoyer deux notes de sondage"}).click();
- await page.getByLabel("J’ai entendu Do puis Sol").check();
- await page.getByRole("button",{name:"Rencontrer les Ekos"}).click();
- await expect(page.getByText("En résonance",{exact:true})).toBeVisible();
-}
-test("mobile clearing: settings hidden, sheets accessible, selection persists",async({page})=>{
- await expect(page.getByRole("heading",{name:"Ondo•°"})).toBeVisible();
- await expect(page.getByRole("slider")).toHaveCount(0);
- await page.getByRole("button",{name:/^Volume/}).click();
- await expect(page.getByRole("dialog",{name:"Volume des Ékos"})).toBeVisible();
- const volume=page.getByRole("slider",{name:"Volume des Ékos"});await volume.press("End");for(let i=0;i<3;i++)await volume.press("ArrowLeft");
- await page.getByRole("button",{name:"Fermer",exact:true}).click();
- await expect(page.getByRole("dialog")).toHaveCount(0);
- await page.getByRole("button",{name:"Éko suivant"}).click();
- await expect(page.getByRole("heading",{name:"Miro•°"})).toBeVisible();
+test("MorphoPiano mobile navigation and collection",async({page})=>{
+ await expect(page.getByRole("heading",{name:"MorphoPiano•°"})).toBeVisible();
+ await page.getByRole("button",{name:"Collection",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Collection",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Marée",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Marée",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Studio",exact:true}).click();
+ await page.getByRole("button",{name:"Dupliquer",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Marée — copie",exact:true})).toBeVisible();
  await page.reload();
- await expect(page.getByRole("heading",{name:"Miro•°"})).toBeVisible();
- await expect(page.getByRole("button",{name:/Volume.*135/})).toBeVisible();
+ await page.getByRole("button",{name:"Collection",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Marée — copie",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Sessions",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Recording Studio"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Enregistrer",exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
- expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+10)).toBe(true);
 });
-test("mock piano: play, add a companion, sleep, adjust relation, disconnect safely",async({page})=>{
- await start(page);
+test("MIDI activation, morphing pedal, FX and safe restoration",async({page})=>{
+ await page.getByRole("button",{name:"Relier mon piano",exact:true}).click();
+ await page.getByRole("button",{name:"Reprendre le morphing"}).click();
+ const calls=()=>page.evaluate(()=>(window as unknown as {ekoMidiCalls:number[][]}).ekoMidiCalls);
+ expect((await calls()).some(d=>d[0]===176&&d[1]===122&&d[2]===0)).toBe(true);
+ await page.evaluate(()=>{const w=window as unknown as {ekoPlay:(d:number[])=>void};w.ekoPlay([144,60,80]);w.ekoPlay([128,60,0]);w.ekoPlay([176,66,127]);});
+ await expect.poll(async()=> (await calls()).some(d=>d[0]===145&&d[1]===60&&d[2]>0)).toBe(true);
  await page.waitForTimeout(500);
- for(let i=0;i<8;i++){await page.evaluate(n=>{const w=window as unknown as {ekoPlay:(d:number[])=>void};w.ekoPlay([144,n,85]);},60+i);await page.waitForTimeout(130);await page.evaluate(n=>(window as unknown as {ekoPlay:(d:number[])=>void}).ekoPlay([128,n,64]),60+i);}
- await expect.poll(()=>page.evaluate(()=>((window as unknown as {ekoMidiCalls:number[][]}).ekoMidiCalls).filter(d=>d[0]===145&&d[2]>0).length)).toBeGreaterThan(1);
- await expect(page.getByRole("slider")).toHaveCount(0);
- await page.getByRole("button",{name:/^Ékos/}).click();
- await page.getByRole("button",{name:/Nébo•°.*Accueillir/}).click();
- await expect(page.getByRole("button",{name:"Nébo•° · endormir"})).toBeVisible();
- await page.getByRole("button",{name:"Nébo•° · endormir"}).click();
- await expect(page.getByRole("button",{name:"Nébo•° · éveiller"})).toBeVisible();
- await page.getByRole("button",{name:/^Relation/}).click();
- const relationSlider=page.getByRole("slider",{name:"Style de relation musicale"});await relationSlider.press("End");for(let i=0;i<20;i++)await relationSlider.press("ArrowLeft");
- await page.getByRole("button",{name:"Fermer",exact:true}).click();
- await expect(page.getByRole("button",{name:/Relation.*Alternance/})).toBeVisible();
- await page.evaluate(()=>{const w=window as unknown as {ekoPlay:(d:number[])=>void};w.ekoPlay([176,66,127]);});
- await page.waitForTimeout(1000);
- await page.evaluate(()=>{const w=window as unknown as {ekoPlay:(d:number[])=>void};w.ekoPlay([176,66,0]);});
- const relation=await page.evaluate(()=>Number(localStorage.getItem("ekopiano-relation-v1")));
- expect(relation).not.toBe(80);
+ await page.evaluate(()=>(window as unknown as {ekoPlay:(d:number[])=>void}).ekoPlay([176,66,0]));
+ const value=await page.getByRole("slider",{name:"Morphing Original Morphose"}).inputValue();
+ expect(Number(value)).not.toBe(50);
+ await page.getByRole("button",{name:"Restaurer le piano autonome"}).click();
+ expect((await calls()).some(d=>d[0]===176&&d[1]===122&&d[2]===127)).toBe(true);
  await page.evaluate(()=>(window as unknown as {ekoUnplug:()=>void}).ekoUnplug());
- await expect(page.getByRole("heading",{name:"Une trace de cette rencontre"})).toBeVisible();
+ await expect(page.getByText("Piano déconnecté.",{exact:true})).toBeVisible();
 });
