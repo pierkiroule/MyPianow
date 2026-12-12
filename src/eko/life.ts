@@ -41,3 +41,17 @@ export function ekoVelocity(velocity:number,presence:number,level:number,volume:
 export function ekoExpression(level:number,volume:number){
  return Math.round(127*Math.sqrt(limit(level,0,1))*Math.min(1,limit(volume,0,150)/100));
 }
+
+// Relationship is a continuous blend, independent of voice, gain and character.
+export function relationMix(distance:number,presence:number){
+ const d=limit(distance,0,100)/100,p=limit(presence,0,100)/100;
+ return {overlap:Math.pow(1-d,1.15)*p,reply:Math.pow(d,1.5)*p,latency:Math.round(12+90*d),rest:Math.round(300+400*d),density:p,tail:1.2-.5*d};
+}
+export function relationName(distance:number){
+ return distance<20?"Fusion":distance<40?"Entrelacs":distance<60?"Résonance":distance<80?"Conversation":"Alternance";
+}
+export function sweepRelation(value:number,direction:number,seconds:number){
+ let next=limit(value,0,100)+direction*Math.max(0,seconds)*22,dir=direction;
+ if(next>=100){next=100;dir=-1;}else if(next<=0){next=0;dir=1;}
+ return {value:next,direction:dir};
+}
