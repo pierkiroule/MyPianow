@@ -3,10 +3,11 @@ import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 const source=readFileSync(new URL("../../public/piano-record-v2.worklet.js",import.meta.url),"utf8");
 type Engine={process:(i:Float32Array[][],o:Float32Array[][],p:Record<string,Float32Array>)=>boolean;delay:number};
-function processor(){
- let C:(new()=>Engine)|undefined;
- runInNewContext(source,{AudioWorkletProcessor:class{port={postMessage:()=>{},onmessage:null};},sampleRate:48000,registerProcessor:(_name:string,ctor:new()=>Engine)=>{C=ctor;}});
- return new C!();
+function processor(fast=false){
+ type Options={processorOptions:{lookahead:boolean}};
+ let C:(new(options?:Options)=>Engine)|undefined;
+ runInNewContext(source,{AudioWorkletProcessor:class{port={postMessage:()=>{},onmessage:null};},sampleRate:48000,registerProcessor:(_name:string,ctor:new(options?:Options)=>Engine)=>{C=ctor;}});
+ return new C!({processorOptions:{lookahead:!fast}});
 }
 function render(p:Engine,left:Float32Array,right:Float32Array,ceiling:number){
  const result=[new Float32Array(left.length),new Float32Array(left.length)];
