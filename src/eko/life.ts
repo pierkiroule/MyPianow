@@ -21,8 +21,22 @@ export function observe(m:Learning,n:SeedNote,previous?:SeedNote,pedal=false){if
 export function captureMotif(m:Learning,notes:SeedNote[]){if(m.frozen||notes.length<3)return;const tail=notes.slice(-8),start=tail[0].at;m.motifs.push(tail.map(n=>({...n,at:limit(n.at-start,0,12000)})));m.motifs=m.motifs.slice(-24);}
 export function feedback(m:Learning,liked:boolean,note?:number){if(m.frozen)return;if(liked)m.likes=Math.min(1e6,m.likes+1);else m.dislikes=Math.min(1e6,m.dislikes+1);if(note!==undefined&&Number.isFinite(note)){const r=m.rewards??=Array(12).fill(0),i=pc(note);r[i]=limit(r[i]+(liked?2:-2),-50,50);}}
 export function rhythmDelay(m:Learning,fallback:number){const total=m.rhythm.reduce((a,b)=>a+b,0);if(total<8)return fallback;const avg=m.rhythm.reduce((a,b,i)=>a+b*[85,180,360,640,1100,1800][i],0)/total;return limit(fallback*.65+avg*.35,100,1500);}
-export function affinityPitch(candidate:number,held:number[],recent:SeedNote[],m:Learning,previous:number|undefined,surprise:number,lo=21,hi=108,random=Math.random){const proposal=limit(Math.round(candidate),lo,hi);const classes=held.length?held.map(pc):recent.slice(-8).map(x=>pc(x.note));const prev=previous===undefined?undefined:pc(previous), row=prev===undefined?[]:m.transitions.slice(prev*12,prev*12+12),maxMark=Math.max(1,...row),maxNotes=Math.max(1,...m.notes);const openness=limit(surprise/100,0,1);const options:number[]=[];const weights:number[]=[];for(let n=Math.max(lo,proposal-3);n<=Math.min(hi,proposal+3);n++){const p=pc(n),intervals=classes.map(c=>pc(p-c));const consonance=intervals.length?intervals.reduce((sum,i)=>sum+([0,3,4,5,7,8,9].includes(i)?1:[1,6,11].includes(i)?-.7:0),0)/intervals.length:0;const closeness=1/(1+Math.abs(n-proposal));const mark=(row[p]||0)/maxMark;const learned=m.notes[p]/maxNotes,reward=(m.rewards?.[p]||0)/50;const weight=Math.max(.02,closeness*(1.2+consonance*(1-openness)*.8+learned*.5+mark*.8+reward*.65));options.push(n);weights.push(weight);}
- if(random()<.5+openness*.35)return proposal;let r=random()*weights.reduce((a,b)=>a+b,0);for(let i=0;i<options.length;i++){r-=weights[i];if(r<=0)return options[i];}return proposal;}
+export function affinityPitch(candidate:number,held:number[],recent:SeedNote[],m:Learning,previous:number|undefined,surprise:number,lo=21,hi=108,random=Math.random){
+ const proposal=limit(Math.round(candidate),lo,hi);
+ const source=held.length?held:recent.slice(-3).map(x=>x.note);
+ const classes=[...new Set(source.map(pc))];
+ if(!classes.length)return proposal;
+ // Only reinforce pitch classes already present in the player's current gesture.
+ // Memory and surprise rank safe notes, never authorize foreign pitches.
+ const options:number[]=[];
+ for(let n=lo;n<=hi;n++)if(classes.includes(pc(n)))options.push(n);
+ if(!options.length)return proposal;
+ const maxNotes=Math.max(1,...m.notes);
+ const openness=limit(surprise/100,0,1);
+ const scored=options.map(n=>({n,score:Math.abs(n-proposal)*.65+(previous===undefined?0:Math.abs(n-previous)*.35)-(m.notes[pc(n)]||0)/maxNotes*.5-(m.rewards?.[pc(n)]||0)/100+random()*openness*.4}));
+ scored.sort((a,b)=>a.score-b.score);
+ return scored[0].n;
+}
 const num=(v:unknown,lo:number,hi:number)=>typeof v==="number"&&Number.isFinite(v)?limit(v,lo,hi):0;
 export function validateLearning(raw:unknown):Learning{const x=raw&&typeof raw==="object"?raw as Record<string,unknown>:{};const arr=(v:unknown,n:number)=>Array.isArray(v)&&v.length===n?v.map(y=>num(y,0,1e6)):Array(n).fill(0);const motifs=Array.isArray(x.motifs)?x.motifs.slice(-24).filter(a=>Array.isArray(a)&&a.length>=3&&a.length<=8).map(a=>(a as unknown[]).map(b=>{const n=b&&typeof b==="object"?b as Record<string,unknown>:{};return {note:Math.round(num(n.note,21,108)||60),velocity:Math.round(num(n.velocity,1,127)||64),at:num(n.at,0,12000)};}).sort((a,b)=>a.at-b.at)):[];
 return {notes:arr(x.notes,12),transitions:arr(x.transitions,144),rhythm:arr(x.rhythm,6),velocity:num(x.velocity,1,127)||64,observations:num(x.observations,0,1e6),pedals:num(x.pedals,0,1e6),silences:num(x.silences,0,1e6),likes:num(x.likes,0,1e6),dislikes:num(x.dislikes,0,1e6),rewards:Array.isArray(x.rewards)&&x.rewards.length===12?x.rewards.map(y=>num(y,-50,50)):Array(12).fill(0),motifs,frozen:x.frozen===true};}
