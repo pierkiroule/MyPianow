@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {banks,saveBank,slots,sampleId,keys,getSample,putSample,deleteBank,newBank,scanNote,wait,assertActive,forgeSample,recipeNames,TwinPlayer} from "./twinEngine";
-import type {TwinBank,TwinRecipe} from "./twinEngine";
+import type {TwinBank,TwinRecipe,TwinSample} from "./twinEngine";
 import {beginRecording,appendRecording,endRecording,recordingWav,checkStorage} from "./recordingStore";
 import type {Recording} from "./recordingStore";
 import {captureLock} from "../engine/audio/devices";
@@ -9,7 +9,7 @@ import "./twin.css";
 
 type Tab="scan"|"forge"|"play";
 type Quality="test"|"express"|"full";
-type Job="scan"|"forge"|"load"|"connect";
+type Job="scan"|"forge"|"load"|"connect"|"preview";
 type Progress={done:number;total:number;label:string};
 type Take={meta:Recording;queue:Promise<void>;pending:number;failed:boolean;release:()=>void;id:string;timer?:ReturnType<typeof setTimeout>;closing:boolean};
 type ContextWithSink=AudioContext&{setSinkId?:(id:string)=>Promise<void>};
@@ -20,10 +20,11 @@ function preferred<T extends {id:string;name?:string|null}>(ports:T[],id:string)
 
 export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void;initialTab?:Tab}){
  const [tab,setTab]=useState<Tab>(initialTab),[items,setItems]=useState<TwinBank[]>([]),[counts,setCounts]=useState<Record<string,number>>({}),[selected,setSelected]=useState(""),[name,setName]=useState("Mon piano"),[quality,setQuality]=useState<Quality>("test"),[channel,setChannel]=useState(1);
+ const [previewNote,setPreviewNote]=useState(60),[previewVelocity,setPreviewVelocity]=useState(76),[previewSustain,setPreviewSustain]=useState(false),[scanSeconds,setScanSeconds]=useState(2),[scanFx,setScanFx]=useState<TwinRecipe|"none">("none"),[scanAmount,setScanAmount]=useState(85),[previewSample,setPreviewSample]=useState<TwinSample|null>(null),[previewLevel,setPreviewLevel]=useState<number|null>(null),[previewApproved,setPreviewApproved]=useState("");
  const [ins,setIns]=useState<MIDIInput[]>([]),[outs,setOuts]=useState<MIDIOutput[]>([]),[midiIn,setMidiIn]=useState(""),[midiOut,setMidiOut]=useState(""),[audioInputs,setAudioInputs]=useState<MediaDeviceInfo[]>([]),[audioOutputs,setAudioOutputs]=useState<MediaDeviceInfo[]>([]),[audioIn,setAudioIn]=useState(""),[sink,setSink]=useState("");
  const [recipe,setRecipe]=useState<TwinRecipe>("felt"),[amount,setAmount]=useState(75),[derivedName,setDerivedName]=useState(""),[job,setJob]=useState<Job|null>(null),[progress,setProgress]=useState<Progress>(defaultProgress),[status,setStatus]=useState("Choisis un instrument ou crée ta première banque."),[confirmed,setConfirmed]=useState(false),[outputTested,setOutputTested]=useState(false),[calibrated,setCalibrated]=useState(""),[localOff,setLocalOff]=useState(false),[playing,setPlaying]=useState(false),[recording,setRecording]=useState(false),[volume,setVolume]=useState(65),[lastTake,setLastTake]=useState<Recording|null>(null),[peak,setPeak]=useState(0);
  const ctx=useRef<ContextWithSink|null>(null),access=useRef<MIDIAccess|null>(null),portIn=useRef<MIDIInput|null>(null),portOut=useRef<MIDIOutput|null>(null),mic=useRef<MediaStream|null>(null),player=useRef<TwinPlayer|null>(null),master=useRef<AudioWorkletNode|null>(null),gain=useRef<GainNode|null>(null),silence=useRef<ConstantSourceNode|null>(null),take=useRef<Take|null>(null),abort=useRef<AbortController|null>(null),alive=useRef(true),operation=useRef(false),playRef=useRef(false),recordStarting=useRef(false),generation=useRef(0),finishPromise=useRef<Promise<void>|null>(null),volumeRef=useRef(volume);
- const calibrationKey=[midiOut,audioIn,channel].join("|"),current=items.find(b=>b.id===selected),complete=(b:TwinBank)=>counts[b.id]===slots(b).length,completeBanks=items.filter(complete);
+ const calibrationKey=[midiOut,audioIn,channel,previewNote,previewVelocity,previewSustain,scanSeconds].join("|"),approvalKey=[calibrationKey,scanFx,scanAmount].join("|"),current=items.find(b=>b.id===selected),complete=(b:TwinBank)=>counts[b.id]===slots(b).length,completeBanks=items.filter(complete);
  async function refresh(prefer?:string){const list=await banks(),pairs=await Promise.all(list.map(async b=>[b.id,(await keys(b.id)).size] as const));if(!alive.current)return;setItems(list);setCounts(Object.fromEntries(pairs));setSelected(old=>prefer&&list.some(b=>b.id===prefer)?prefer:list.some(b=>b.id===old)?old:list[0]?.id||"");}
  function notice(message:string){if(alive.current)setStatus(message);}
  async function ready(){let a=ctx.current;if(!a||a.state==="closed"){a=new AudioContext({latencyHint:"interactive"}) as ContextWithSink;ctx.current=a;}if(a.state!=="running")await a.resume();if(a.state!=="running")throw Error("Audio suspendu. Réessaie depuis Chrome.");return a;}
@@ -35,24 +36,44 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
  async function run(kind:Job,task:(signal:AbortSignal)=>Promise<void>){if(operation.current||playRef.current||take.current)return;operation.current=true;const ac=new AbortController();abort.current=ac;setJob(kind);setProgress(defaultProgress);let lock:WakeLockSentinel|undefined;try{if((kind==="scan"||kind==="forge")&&navigator.wakeLock){void navigator.wakeLock.request("screen").then(l=>{if(abort.current===ac&&!ac.signal.aborted)lock=l;else void l.release();}).catch(()=>{});}await task(ac.signal);}catch(e){notice(errorText(e));}finally{if(abort.current===ac)abort.current=null;operation.current=false;void lock?.release().catch(()=>{});if(alive.current){setJob(null);await refresh().catch(e=>notice(errorText(e)));}}}
  async function calibrate(){
   const out=access.current?.outputs.get(midiOut);if(!out||!audioIn){notice("Sélectionne la sortie MIDI et l’entrée audio.");return;}
-  if(!confirm("Morpho jouera un Do central. Relâche les touches et les pédales. Vérifie que le timbre entendu est celui que tu veux échantillonner."))return;
-  setCalibrated("");await run("scan",async signal=>{
+  if(!confirm("Morpho va jouer "+noteLabel(previewNote)+". Relâche les touches et les pédales. Vérifie que le timbre entendu est celui que tu veux échantillonner."))return;
+  setCalibrated("");setPreviewSample(null);setPreviewLevel(null);setPreviewApproved("");await run("preview",async signal=>{
    const a=await ready();assertActive(signal);const unlock=await captureLock();let input:MediaStreamAudioSourceNode|undefined;let stream:MediaStream|undefined;
    try{await out.open();portOut.current=out;assertActive(signal);await a.audioWorklet.addModule(import.meta.env.BASE_URL+"morpho-loop-capture.worklet.js");
     stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:audioIn},echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}}});mic.current=stream;assertActive(signal);const track=stream.getAudioTracks()[0];if(!track)throw Error("Entrée audio absente.");track.onended=()=>abort.current?.abort();input=a.createMediaStreamSource(stream);
-    setProgress({done:0,total:1,label:"Test du Do central"});const b=newBank("Test","test","",channel),sample=await scanNote(a,input,out,b,{note:60,velocity:76,sustain:false},signal);assertActive(signal);
+    setProgress({done:0,total:1,label:"Capture de "+noteLabel(previewNote)});const b={...newBank("Test","test","",channel),seconds:scanSeconds},sample=await scanNote(a,input,out,b,{note:previewNote,velocity:previewVelocity,sustain:previewSustain},signal);assertActive(signal);
     let p=0;for(const x of sample.pcm)p=Math.max(p,Math.abs(x)/32768);
-    setCalibrated(calibrationKey);setProgress({done:1,total:1,label:"Signal détecté"});notice("Capture réussie · "+(20*Math.log10(p)).toFixed(1)+" dBFS. Si le timbre entendu était le bon, tu peux lancer le scan.");
+    setPreviewSample(sample);setPreviewLevel(20*Math.log10(p));setCalibrated(calibrationKey);setProgress({done:1,total:1,label:"Signal détecté"});notice("Capture réussie. Écoute l’original puis sa transformation. Tu peux modifier l’effet sans rejouer la note.");
    }finally{input?.disconnect();stream?.getTracks().forEach(t=>{t.onended=null;t.stop();});if(mic.current===stream)mic.current=null;portOut.current=null;unlock();}
   });
  }
+ function previewPcm(processed:boolean){
+  if(!previewSample||calibrated!==calibrationKey)return null;
+  return processed&&scanFx!=="none"?forgeSample(previewSample,"preview",scanFx,scanAmount/100):previewSample;
+ }
+ async function audition(processed:boolean){
+  const s=previewPcm(processed);if(!s)return;
+  await run("preview",async signal=>{
+   const a=await ready();assertActive(signal);await applySink(a);assertActive(signal);
+   const b=a.createBuffer(2,s.pcm.length/2,s.rate);for(let c=0;c<2;c++){const ch=b.getChannelData(c);for(let i=0;i<ch.length;i++)ch[i]=s.pcm[i*2+c]/32768;}
+   const source=a.createBufferSource(),g=a.createGain();source.buffer=b;g.gain.value=.65;source.connect(g).connect(a.destination);
+   const stop=()=>{try{source.stop();}catch{}source.disconnect();g.disconnect();};
+   signal.addEventListener("abort",stop,{once:true});try{assertActive(signal);source.start();notice(processed&&scanFx!=="none"?"Écoute · "+recipeNames[scanFx]+" à "+scanAmount+" %":"Écoute · capture originale");await wait(Math.ceil(b.duration*1000)+80,signal);assertActive(signal);if(processed||scanFx==="none")setPreviewApproved(approvalKey);}finally{signal.removeEventListener("abort",stop);stop();}
+  });
+ }
+ function exportPreview(){
+  const s=previewPcm(true);if(!s)return;const bytes=s.pcm.length*2,buffer=new ArrayBuffer(44+bytes),v=new DataView(buffer);
+  const label=(at:number,x:string)=>{for(let i=0;i<x.length;i++)v.setUint8(at+i,x.charCodeAt(i));};
+  label(0,"RIFF");v.setUint32(4,36+bytes,true);label(8,"WAVE");label(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,s.rate,true);v.setUint32(28,s.rate*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);label(36,"data");v.setUint32(40,bytes,true);for(let i=0;i<s.pcm.length;i++)v.setInt16(44+i*2,s.pcm[i],true);
+  download(new Blob([buffer],{type:"audio/wav"}),"Twin-"+s.note+"-"+scanFx+".wav");
+ }
  async function scan(existing?:TwinBank){
-  if(!midiOut||!audioIn||calibrated!==calibrationKey){notice("Teste d’abord une note pour vérifier la capture USB.");return;}
+  if(!midiOut||!audioIn||calibrated!==calibrationKey||(!existing&&previewApproved!==approvalKey)){notice("Capture et écoute d’abord le résultat de la préécoute.");return;}
   const out=access.current?.outputs.get(midiOut);if(!out){notice("Connecte d’abord le MIDI.");return;}
   const source=(out.name||out.id)+" · "+(audioInputs.find(x=>x.deviceId===audioIn)?.label||audioIn);
   if(existing&&(existing.source!==source||existing.channel!==channel)){notice("Rebranche le même instrument, la même entrée audio et choisis le canal "+existing.channel+" pour reprendre le scan.");return;}
-  const b=existing||newBank(name,quality,source,channel);
-  if(!confirm("Le piano va jouer seul. Choisis le timbre voulu, vérifie le canal MIDI de réception, relâche les touches et les pédales. Ne joue pas pendant le scan. "+(existing?"Reprends avec exactement le même timbre et niveau.":"L’audio capturé reste sur cet appareil.")+" Continuer ?"))return;
+  const b: TwinBank=existing||{...newBank(name,quality,source,channel),seconds:scanSeconds,...(scanFx==="none"?{}:{recipe:scanFx,amount:scanAmount/100})};
+  if(!confirm("Le piano va jouer seul. Choisis le timbre voulu, vérifie le canal MIDI de réception, relâche les touches et les pédales. Ne joue pas pendant le scan. "+(existing?"Reprends avec exactement le même timbre et niveau.":"L’audio capturé reste sur cet appareil.")+" "+(b.recipe?"Transformation intégrée : "+recipeNames[b.recipe]+" · "+Math.round((b.amount??.75)*100)+" %. ":"")+"Continuer ?"))return;
   await run("scan",async signal=>{
    const a=await ready();assertActive(signal);const unlock=await captureLock();let input:MediaStreamAudioSourceNode|undefined;let stream:MediaStream|undefined;
    try{await out.open();portOut.current=out;assertActive(signal);await a.audioWorklet.addModule(import.meta.env.BASE_URL+"morpho-loop-capture.worklet.js");
@@ -61,7 +82,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
     stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:audioIn},echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}}});mic.current=stream;assertActive(signal);
     const track=stream.getAudioTracks()[0];if(!track)throw Error("Entrée audio absente.");track.onended=()=>abort.current?.abort();input=a.createMediaStreamSource(stream);await saveBank(b);await refresh(b.id);void navigator.storage?.persist?.().catch(()=>{});
     let done=present.size;for(const slot of remaining){assertActive(signal);setProgress({done,total:plan.length,label:noteLabel(slot.note)+" · vélocité "+slot.velocity+(slot.sustain?" · sustain":" · normal")});
-     const s=await scanNote(a,input,out,b,slot,signal);assertActive(signal);await putSample(s);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:"Note conservée"});if(done<plan.length)await wait(500,signal);
+     const s=await scanNote(a,input,out,b,slot,signal);assertActive(signal);await putSample(b.recipe?forgeSample(s,b.id,b.recipe,b.amount??.75):s);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:"Note conservée"});if(done<plan.length)await wait(500,signal);
     }notice("Instrument créé : "+b.name+". Tu peux le jouer ou le métamorphoser.");setTab("forge");setSelected(b.id);
    }finally{input?.disconnect();stream?.getTracks().forEach(t=>{t.onended=null;t.stop();});if(mic.current===stream)mic.current=null;portOut.current=null;unlock();}
   });
@@ -110,7 +131,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
  },[]);
  useEffect(()=>{if(!playing||!navigator.wakeLock)return;let active=true,lock:WakeLockSentinel|undefined;void navigator.wakeLock.request("screen").then(l=>{if(active)lock=l;else void l.release();}).catch(()=>{});return()=>{active=false;void lock?.release().catch(()=>{});};},[playing]);
  const locked=!!job||playing||recording;
- const planned=quality==="test"?16:quality==="express"?138:528;
+ const planned=quality==="test"?16:quality==="express"?138:528,previewReady=!!previewSample&&calibrated===calibrationKey;
  return <main className="voice-studio simple-studio recorder-studio twin-studio">
   <header><div><h1>Morpho Twin <i>•°</i></h1><p>Atelier de lutherie numérique</p></div><button className="gear" disabled={locked} onClick={()=>{if(!localOff||confirm("Rétablis Local Control ON sur ton piano avant de revenir au moteur natif. Continuer ?"))onClose();}} aria-label="Retour au piano natif">‹</button></header>
   <nav className="twin-tabs" aria-label="Atelier Twin">{([{id:"scan",label:"Scanner"},{id:"forge",label:"Fabriquer"},{id:"play",label:"Jouer"}] as const).map(t=><button key={t.id} disabled={locked} aria-current={tab===t.id?"page":undefined} className={tab===t.id?"active":""} onClick={()=>setTab(t.id)}>{t.label}</button>)}</nav>
@@ -122,7 +143,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
   </section>
   {(tab==="scan"||tab==="play")&&<section className="twin-card">
    <h3>Connexion</h3><button disabled={locked} onClick={()=>void connect()}>{access.current?"Actualiser les ports MIDI":"Connecter le MIDI"}</button>
-   {tab==="scan"?<><label>Sortie MIDI vers le piano<select disabled={locked} value={midiOut} onChange={e=>{setMidiOut(e.target.value);setCalibrated("");}}><option value="">Choisir</option>{outs.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label><button disabled={locked} onClick={()=>void authorize()}>Autoriser / détecter l’audio USB</button><label>Entrée audio du piano<select disabled={locked} value={audioIn} onChange={e=>{setAudioIn(e.target.value);setCalibrated("");}}><option value="">Choisir explicitement</option>{audioInputs.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label||"Entrée audio "+d.deviceId.slice(0,8)}</option>)}</select></label><label>Canal de réception MIDI<select disabled={locked} value={channel} onChange={e=>{setChannel(+e.target.value);setCalibrated("");}}>{Array.from({length:16},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label><button disabled={locked||!midiOut||!audioIn} onClick={()=>void calibrate()}>{calibrated===calibrationKey?"✓ Capture validée · retester":"Tester la capture · Do central"}</button></>:<>
+   {tab==="scan"?<><label>Sortie MIDI vers le piano<select disabled={locked} value={midiOut} onChange={e=>{setMidiOut(e.target.value);setCalibrated("");}}><option value="">Choisir</option>{outs.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label><button disabled={locked} onClick={()=>void authorize()}>Autoriser / détecter l’audio USB</button><label>Entrée audio du piano<select disabled={locked} value={audioIn} onChange={e=>{setAudioIn(e.target.value);setCalibrated("");}}><option value="">Choisir explicitement</option>{audioInputs.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label||"Entrée audio "+d.deviceId.slice(0,8)}</option>)}</select></label><label>Canal de réception MIDI<select disabled={locked} value={channel} onChange={e=>{setChannel(+e.target.value);setCalibrated("");}}>{Array.from({length:16},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label></>:<>
     <label>Clavier MIDI<select disabled={locked} value={midiIn} onChange={e=>{setMidiIn(e.target.value);setLocalOff(false);}}><option value="">Choisir</option>{ins.map(p=><option key={p.id} value={p.id}>{p.name||p.id}</option>)}</select></label>
     <label>Sortie audio<select disabled={locked} value={sink} onChange={e=>{setSink(e.target.value);setConfirmed(false);setOutputTested(false);}}><option value="">Sortie média système (USB si sélectionnée)</option>{audioOutputs.map(d=><option key={d.deviceId} value={d.deviceId}>{d.label||"Sortie USB"}</option>)}</select></label>
     <button disabled={locked} onClick={()=>void testOutput()}>Tester la sortie · bip</button>
@@ -132,10 +153,24 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
    </>}
   </section>}
   {tab==="scan"&&<section className="twin-card">
-   <h3>Nouveau scan</h3><label>Nom du timbre<input value={name} disabled={locked} onChange={e=>setName(e.target.value)}/></label>
-   <label>Qualité<select disabled={locked} value={quality} onChange={e=>setQuality(e.target.value as Quality)}><option value="test">Découverte · 4 notes, 2 nuances</option><option value="express">Express · 23 notes, 3 nuances</option><option value="full">Complet · 88 notes, 3 nuances</option></select></label>
-   <small>{planned} échantillons · environ {Math.ceil(planned*(quality==="test"?2.7:4.7)/60)} min hors interruptions · stéréo PCM16.</small>
-   <button className="rec-primary" disabled={locked||!midiOut||!audioIn||calibrated!==calibrationKey} onClick={()=>void scan()}>Scanner automatiquement</button>
+   <h3>1 · Préécoute et matière</h3><p>Capture une note réelle, façonne le son et écoute le résultat avant de fabriquer toute la banque.</p>
+   <label>Note à tester<select value={previewNote} disabled={locked} onChange={e=>{setPreviewNote(+e.target.value);setPreviewApproved("");}}>{[36,48,60,72,84,96].map(n=><option key={n} value={n}>{noteLabel(n)}</option>)}</select></label>
+   <label>Vélocité · {previewVelocity}<input type="range" min="1" max="127" value={previewVelocity} disabled={locked} onChange={e=>{setPreviewVelocity(+e.target.value);setPreviewApproved("");}}/></label>
+   <label className="twin-check"><input type="checkbox" checked={previewSustain} disabled={locked} onChange={e=>{setPreviewSustain(e.target.checked);setPreviewApproved("");}}/>Sustain activé</label>
+   <label>Durée de capture par note<select value={scanSeconds} disabled={locked} onChange={e=>{setScanSeconds(+e.target.value);setPreviewApproved("");}}>{[2,4,6,8,12].map(n=><option key={n} value={n}>{n} secondes</option>)}</select></label>
+   <button disabled={locked||!midiOut||!audioIn} onClick={()=>void calibrate()}>{previewReady?"Recapturer la note":"Capturer la note test"}</button>
+   <label>Matière à intégrer<select value={scanFx} disabled={locked} onChange={e=>{setScanFx(e.target.value as TwinRecipe|"none");setPreviewApproved("");}}><option value="none">Original · sans transformation</option>{Object.entries(recipeNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+   {scanFx!=="none"&&<label>Intensité · {scanAmount}%<input type="range" min="0" max="100" value={scanAmount} disabled={locked} onChange={e=>{setScanAmount(+e.target.value);setPreviewApproved("");}}/></label>}
+   {previewReady&&<><small>Signal capturé : {previewLevel?.toFixed(1)} dBFS · {((previewSample?.pcm.length||0)/2/(previewSample?.rate||1)).toFixed(2)} s</small>
+   <div className="twin-tabs"><button disabled={locked} onClick={()=>void audition(false)}>▶ Original</button><button disabled={locked} onClick={()=>void audition(true)}>▶ Résultat</button><button disabled={locked} onClick={exportPreview}>WAV</button></div>
+   <small>{previewApproved===approvalKey?"Préécoute effectuée · prêt à scanner":"Écoute le résultat avant de lancer le scan."}</small></>}
+   <small>La matière est calculée lors du scan, jamais pendant le jeu. Une banque transformée ne contient pas la version brute ; choisis Original pour conserver une banque source réutilisable.</small>
+  </section>}
+  {tab==="scan"&&<section className="twin-card">
+   <h3>2 · Nouveau scan</h3><label>Nom du timbre<input value={name} disabled={locked} onChange={e=>setName(e.target.value)}/></label>
+   <label>Qualité<select disabled={locked} value={quality} onChange={e=>{const q=e.target.value as Quality;setQuality(q);setScanSeconds(q==="test"?2:4);setPreviewApproved("");}}><option value="test">Découverte · 4 notes, 2 nuances</option><option value="express">Express · 23 notes, 3 nuances</option><option value="full">Complet · 88 notes, 3 nuances</option></select></label>
+   <small>{planned} échantillons · environ {Math.ceil(planned*(scanSeconds+.7)/60)} min hors interruptions · environ {Math.ceil(planned*scanSeconds*48000*4/1048576)} Mo maximum à 48 kHz · stéréo PCM16.</small>
+   <button className="rec-primary" disabled={locked||!midiOut||!audioIn||calibrated!==calibrationKey||previewApproved!==approvalKey} onClick={()=>void scan()}>Scanner automatiquement</button>
    {current&&!complete(current)&&!current.parent&&<button disabled={locked||!midiOut||!audioIn||calibrated!==calibrationKey} onClick={()=>void scan(current)}>Reprendre le scan · {current.name}</button>}
    <details><summary>Avant de scanner</summary><p>Choisis le timbre et vérifie qu’il est bien joué par le canal MIDI sélectionné. Ne joue pas pendant le scan. Coupe Audio Loopback si le piano le propose. Le scan n’envoie aucun retour audio. Les captures sont privées : vérifie les droits de ton instrument avant toute redistribution.</p></details>
   </section>}
@@ -153,7 +188,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
    {lastTake&&<button disabled={recording} onClick={()=>void recordingWav(lastTake).then(b=>download(b,(lastTake.name||"Morpho Twin")+".wav")).catch(e=>notice(errorText(e)))}>Exporter la dernière prise · WAV</button>}
    <small>Polyphonie jusqu’à 48 voix · sustain et pédale douce simulés. Les échantillons non préchargés peuvent introduire un délai. Le sustain est simulé ; les captures de durée finie ne reproduisent pas toutes les résonances du piano d’origine.</small>
   </section>}
-  {job&&<section className="twin-card" aria-live="polite"><h3>{job==="scan"?"Scan en cours":job==="forge"?"Fabrication":job==="load"?"Préparation":"Connexion"}</h3>{progress.total>0&&<><progress max={progress.total} value={progress.done}/><strong>{progress.done} / {progress.total}</strong><p>{progress.label}</p></>}{job!=="connect"&&<button onClick={()=>abort.current?.abort()}>Interrompre</button>}<small>Garde cette page ouverte. Les échantillons validés sont sauvegardés au fur et à mesure.</small></section>}
+  {job&&<section className="twin-card" aria-live="polite"><h3>{job==="preview"?"Préécoute":job==="scan"?"Scan en cours":job==="forge"?"Fabrication":job==="load"?"Préparation":"Connexion"}</h3>{progress.total>0&&<><progress max={progress.total} value={progress.done}/><strong>{progress.done} / {progress.total}</strong><p>{progress.label}</p></>}{job!=="connect"&&<button onClick={()=>abort.current?.abort()}>Interrompre</button>}<small>Garde cette page ouverte. Les échantillons validés sont sauvegardés au fur et à mesure.</small></section>}
   {current&&!locked&&<details className="twin-card"><summary>Gérer la banque</summary><p>{counts[current.id]||0} échantillons stockés sur cet appareil. Une suppression n’affecte pas les banques déjà fabriquées.</p><button onClick={()=>{if(confirm("Supprimer définitivement "+current.name+" et ses échantillons locaux ?"))void run("forge",async()=>{await deleteBank(current.id);notice("Banque supprimée.");});}}>Supprimer cet instrument</button></details>}
   <p role="status" className="voice-status">{status}</p>
  </main>;
