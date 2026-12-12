@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {newBank,slots,sampleId,selectSlot,packSample,forgeSample} from "./twinEngine";
+import {newBank,slots,sampleId,selectSlot,packSample,forgeSample,blendSample,fuseSample} from "./twinEngine";
 
 describe("Morpho Twin",()=>{
  it("creates distinct scan slots for 88 notes, three dynamics and two pedal states",()=>{
@@ -47,5 +47,21 @@ describe("Morpho Twin",()=>{
   expect(a.pcm).toEqual(b.pcm);expect(a.pcm).not.toEqual(c.pcm);expect(a.pcm.length).toBe(pcm.length);
   expect(s.pcm).toEqual(copy);expect(forgeSample(s,"zero","patina",0,456).pcm).toEqual(copy);
   expect(forgeSample({...s,pcm:new Int16Array(pcm.length)},"silent","patina",1,123).pcm.every(x=>x===0)).toBe(true);
+ });
+ it("fuses multiple offline recipes without modifying source PCM",async()=>{
+  const rate=8000,pcm=new Int16Array(rate*2);for(let i=0;i<pcm.length;i++)pcm[i]=Math.round(12000*Math.sin(i*.27));
+  const source={note:60,velocity:76,sustain:false,id:"source",bank:"base",rate,pcm};
+  const copy=pcm.slice();
+  const layers=[{layer:{id:"a",recipe:"felt" as const,amount:80,seed:1}},{layer:{id:"b",recipe:"patina" as const,amount:75,seed:2}}];
+  const result=await fuseSample(source,"fused",layers);
+  expect(result.pcm).not.toEqual(copy);expect(result.bank).toBe("fused");expect(result.pcm.length).toBe(copy.length);expect(source.pcm).toEqual(copy);
+  expect((await fuseSample(source,"zero",layers.map(x=>({layer:{...x.layer,amount:0}})))).pcm).toEqual(copy);
+ });
+ it("aligns a second instrument by note and sample rate and keeps the base shape",()=>{
+  const slot={note:60,velocity:76,sustain:false},pcm=new Int16Array(1600).fill(1000),source={...slot,bank:"base",id:"a",rate:8000,pcm};
+  const second={...source,note:72,rate:16000,pcm:new Int16Array(1600).fill(3000)};
+  const mix=blendSample(source,second,.5,"fused");
+  expect(mix.pcm.length).toBe(pcm.length);expect(mix.pcm[100]).toBe(2000);expect(source.pcm[100]).toBe(1000);
+  expect(blendSample(source,second,0,"fused").pcm).toEqual(pcm);
  });
 });
