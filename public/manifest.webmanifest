@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Morpho Piano •°",
-  "short_name": "Morpho Piano",
-  "description": "Transforme ton univers sonore du bout du pied. Studio piano local, MIDI, audio et scénarios.",
+  "name": "PianoMorphoz •°",
+  "short_name": "PianoMorphoz",
+  "description": "Métamorphosez votre propre piano numérique. Récoltez, fusionnez, jouez.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
