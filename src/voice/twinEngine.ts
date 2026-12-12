@@ -1,20 +1,23 @@
 import {openDB,type DBSchema} from "idb";
+import {sprinkleGrains} from "./twinGrains";
+import type {GrainMaterial,GrainPool} from "./twinGrains";
 
-export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina";
-export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number};
+export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina"|"grains";
+export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number};
 export type TwinSlot={note:number;velocity:number;sustain:boolean};
 export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array};
-interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}}}
+interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial}}
 let db:ReturnType<typeof openDB<Schema>>|undefined;
-const database=()=>db??=openDB<Schema>("morpho-twin-v1",1,{upgrade(d){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}});
+const database=()=>db??=openDB<Schema>("morpho-twin-v1",2,{upgrade(d,old){if(old<1){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}if(old<2)d.createObjectStore("materials");}});
 export const banks=async()=> (await (await database()).getAll("banks")).sort((a,b)=>b.created-a.created);
-export const saveBank=async(b:TwinBank)=>{await (await database()).put("banks",b);};
+export const loadMaterial=async(bank:string)=> (await (await database()).get("materials",bank));
+export const saveBank=async(b:TwinBank,material?:GrainMaterial)=>{const d=await database(),tx=d.transaction(["banks","materials"],"readwrite");if(b.recipe==="grains"){if(material)await tx.objectStore("materials").put(material,b.id);else if(!await tx.objectStore("materials").get(b.id))throw Error("Matière source manquante.");}await tx.objectStore("banks").put(b);await tx.done;};
 export const slots=(b:TwinBank):TwinSlot[]=>[false,true].flatMap(sustain=>b.velocities.flatMap(velocity=>b.notes.map(note=>({note,velocity,sustain}))));
 export const sampleId=(bank:string,s:TwinSlot)=>[bank,s.note,s.velocity,+s.sustain].join(":");
 export const keys=async(bank:string)=>new Set(await (await database()).getAllKeysFromIndex("samples","bank",bank));
 export const getSample=async(bank:string,s:TwinSlot)=>{const a=await (await database()).get("samples",sampleId(bank,s));if(!a)throw Error("Échantillon manquant.");return a;};
 export const putSample=async(s:TwinSample)=>{await (await database()).put("samples",s);};
-export async function deleteBank(id:string){const d=await database(),tx=d.transaction(["banks","samples"],"readwrite");let c=await tx.objectStore("samples").index("bank").openCursor(id);while(c){await c.delete();c=await c.continue();}await tx.objectStore("banks").delete(id);await tx.done;}
+export async function deleteBank(id:string){const d=await database(),tx=d.transaction(["banks","samples","materials"],"readwrite");let c=await tx.objectStore("samples").index("bank").openCursor(id);while(c){await c.delete();c=await c.continue();}await tx.objectStore("banks").delete(id);await tx.objectStore("materials").delete(id);await tx.done;}
 export function newBank(name:string,quality:"test"|"express"|"full",source:string,channel:number):TwinBank{
  const notes=quality==="test"?[48,60,72,84]:quality==="full"?Array.from({length:88},(_,i)=>21+i):Array.from(new Set([...Array.from({length:22},(_,i)=>21+i*4),108]));
  return {id:crypto.randomUUID(),name:name.trim().slice(0,70)||"Mon piano",created:Date.now(),notes,velocities:quality==="test"?[48,100]:[32,76,116],seconds:quality==="test"?2:4,channel,source};
@@ -60,7 +63,7 @@ export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b
   return packSample(channels,rate,b.id,slot);
  }finally{reset();try{input.disconnect(node);}catch{}node.disconnect();silent.disconnect();node.port.close();}
 }
-export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre"};
+export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre",grains:"Patine · matière importée"};
 // Organic texture baked offline. A bank seed gives repeatable previews and
 // resumable scans, while the note, velocity and pedal give distinct grains.
 export function patinaPcm(s:TwinSample,amount:number,bankSeed=0):Int16Array{
@@ -106,7 +109,8 @@ export function patinaPcm(s:TwinSample,amount:number,bankSeed=0):Int16Array{
  }
  return pcm;
 }
-export function forgeSample(s:TwinSample,bank:string,recipe:TwinRecipe,amount:number,patinaSeed=0):TwinSample{
+export function forgeSample(s:TwinSample,bank:string,recipe:TwinRecipe,amount:number,patinaSeed=0,pool?:GrainPool,density=6):TwinSample{
+ if(recipe==="grains"){if(!pool)throw Error("Importe une matière audio.");return {...s,bank,id:sampleId(bank,s),pcm:sprinkleGrains(s,pool,amount,density,patinaSeed)};}
  if(recipe==="patina")return {...s,bank,id:sampleId(bank,s),pcm:patinaPcm(s,amount,patinaSeed)};
  const a=Math.max(0,Math.min(1,amount));if(a===0)return {...s,bank,id:sampleId(bank,s),pcm:s.pcm.slice()};const n=s.pcm.length/2,pcm=new Int16Array(s.pcm.length),rate=s.rate,alpha=1-Math.exp(-2*Math.PI*(1200+(1-a)*9500)/rate);
  let seed=(s.note*131+s.velocity*17+1)>>>0;
