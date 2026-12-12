@@ -1,15 +1,18 @@
 import {openDB,type DBSchema} from "idb";
-import {sprinkleGrains} from "./twinGrains";
+import {sprinkleGrains,prepareGrains} from "./twinGrains";
 import type {GrainMaterial,GrainPool} from "./twinGrains";
 
-export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina"|"grains";
-export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number};
+export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina"|"grains"|"fusion";
+export type FusionLayer={id:string;recipe:Exclude<TwinRecipe,"fusion">|"instrument";amount:number;seed:number;materialId?:string;sourceBank?:string;grainMs?:number;grainDensity?:number};
+export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number;layers?:FusionLayer[];voice?:string};
 export type TwinSlot={note:number;velocity:number;sustain:boolean};
 export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array};
-interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial}}
+interface Schema extends DBSchema{banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial};harvest:{key:string;value:GrainMaterial}}
 let db:ReturnType<typeof openDB<Schema>>|undefined;
-const database=()=>db??=openDB<Schema>("morpho-twin-v1",2,{upgrade(d,old){if(old<1){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}if(old<2)d.createObjectStore("materials");}});
+const database=()=>db??=openDB<Schema>("morpho-twin-v1",3,{upgrade(d,old){if(old<1){d.createObjectStore("banks",{keyPath:"id"});d.createObjectStore("samples",{keyPath:"id"}).createIndex("bank","bank");}if(old<2)d.createObjectStore("materials");if(old<3)d.createObjectStore("harvest",{keyPath:"id"});}});
 export const banks=async()=> (await (await database()).getAll("banks")).sort((a,b)=>b.created-a.created);
+export const harvest=async()=>await (await database()).getAll("harvest");
+export const saveHarvest=async(m:GrainMaterial)=>{await (await database()).put("harvest",m);};
 export const loadMaterial=async(bank:string)=> (await (await database()).get("materials",bank));
 export const saveBank=async(b:TwinBank,material?:GrainMaterial)=>{const d=await database(),tx=d.transaction(["banks","materials"],"readwrite");if(b.recipe==="grains"){if(material)await tx.objectStore("materials").put(material,b.id);else if(!await tx.objectStore("materials").get(b.id))throw Error("Matière source manquante.");}await tx.objectStore("banks").put(b);await tx.done;};
 export const slots=(b:TwinBank):TwinSlot[]=>[false,true].flatMap(sustain=>b.velocities.flatMap(velocity=>b.notes.map(note=>({note,velocity,sustain}))));
@@ -63,7 +66,7 @@ export async function scanNote(ctx:AudioContext,input:AudioNode,out:MIDIOutput,b
   return packSample(channels,rate,b.id,slot);
  }finally{reset();try{input.disconnect(node);}catch{}node.disconnect();silent.disconnect();node.port.close();}
 }
-export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre",grains:"Patine · matière importée"};
+export const recipeNames:Record<TwinRecipe,string>={felt:"Velours · feutré",lofi:"Cassette · lo-fi",reverse:"Miroir · inversé",crystal:"Cristal · octave",mechanics:"Atelier · mécanique",patina:"Patine · poussière, bois et feutre",grains:"Patine · matière importée",fusion:"Fusion · plusieurs matières"};
 // Organic texture baked offline. A bank seed gives repeatable previews and
 // resumable scans, while the note, velocity and pedal give distinct grains.
 export function patinaPcm(s:TwinSample,amount:number,bankSeed=0):Int16Array{
@@ -110,6 +113,7 @@ export function patinaPcm(s:TwinSample,amount:number,bankSeed=0):Int16Array{
  return pcm;
 }
 export function forgeSample(s:TwinSample,bank:string,recipe:TwinRecipe,amount:number,patinaSeed=0,pool?:GrainPool,density=6):TwinSample{
+ if(recipe==="fusion")throw Error("Utilise le moteur de fusion.");
  if(recipe==="grains"){if(!pool)throw Error("Importe une matière audio.");return {...s,bank,id:sampleId(bank,s),pcm:sprinkleGrains(s,pool,amount,density,patinaSeed)};}
  if(recipe==="patina")return {...s,bank,id:sampleId(bank,s),pcm:patinaPcm(s,amount,patinaSeed)};
  const a=Math.max(0,Math.min(1,amount));if(a===0)return {...s,bank,id:sampleId(bank,s),pcm:s.pcm.slice()};const n=s.pcm.length/2,pcm=new Int16Array(s.pcm.length),rate=s.rate,alpha=1-Math.exp(-2*Math.PI*(1200+(1-a)*9500)/rate);
@@ -126,14 +130,65 @@ export function forgeSample(s:TwinSample,bank:string,recipe:TwinRecipe,amount:nu
  }
  return {...s,bank,id:sampleId(bank,s),pcm};
 }
+// Every destination sample is rendered once from its source note and its
+// independent, persisted layer settings. No live processing is needed for them.
+export type PreparedLayer={layer:FusionLayer;pool?:GrainPool;bank?:TwinBank};
+export async function prepareFusion(layers:FusionLayer[]):Promise<PreparedLayer[]>{
+ if(!layers.length||layers.length>3)throw Error("Choisis une à trois couches.");
+ const d=await database(),result:PreparedLayer[]=[];
+ for(const layer of layers){
+  if(layer.recipe==="grains"){const m=layer.materialId?await d.get("harvest",layer.materialId):undefined;if(!m)throw Error("Matière récoltée introuvable.");result.push({layer,pool:prepareGrains(m,layer.grainMs??55)});}
+  else if(layer.recipe==="instrument"){const b=layer.sourceBank?await d.get("banks",layer.sourceBank):undefined;if(!b||(await keys(b.id)).size!==slots(b).length)throw Error("Instrument de fusion incomplet ou absent.");result.push({layer,bank:b});}
+  else result.push({layer});
+ }
+ return result;
+}
+export function blendSample(base:TwinSample,other:TwinSample,amount:number,bank:string):TwinSample{
+ const a=Math.max(0,Math.min(1,amount)),pcm=base.pcm.slice(),n=pcm.length/2,sourceFrames=other.pcm.length/2;
+ if(a===0||!sourceFrames)return {...base,bank,id:sampleId(bank,base),pcm};
+ const ratio=other.rate/base.rate*2**((base.note-other.note)/12),velocity=Math.max(.4,Math.min(1.6,(base.velocity/other.velocity)**.75));
+ for(let i=0;i<n;i++){const pos=i*ratio,j=Math.floor(pos),f=pos-j,k=Math.min(sourceFrames-1,j+1);const edge=Math.max(0,Math.min(1,(sourceFrames-pos)/Math.max(1,other.rate*.025),(n-i)/Math.max(1,base.rate*.025)));
+  for(let c=0;c<2;c++){const wet=j<sourceFrames?(other.pcm[j*2+c]*(1-f)+other.pcm[k*2+c]*f)*velocity*edge:0;const v=base.pcm[i*2+c]*(1-a)+wet*a;pcm[i*2+c]=Math.max(-32768,Math.min(32767,Math.round(v)));}
+ }
+ return {...base,bank,id:sampleId(bank,base),pcm};
+}
+export async function fuseSample(source:TwinSample,bank:string,layers:PreparedLayer[]):Promise<TwinSample>{
+ let sample=source;
+ for(const {layer,pool,bank:other} of layers){
+  if(!layer.amount)continue;
+  if(layer.recipe==="instrument"){if(!other)throw Error("Instrument manquant.");const slot=selectSlot(other,source.note,source.velocity,source.sustain);sample=blendSample(sample,await getSample(other.id,slot),layer.amount/100,bank);}
+  else sample=forgeSample(sample,bank,layer.recipe,layer.amount/100,layer.seed,pool,layer.grainDensity);
+ }
+ return {...sample,bank,id:sampleId(bank,source)};
+}
 type Voice={source:AudioBufferSourceNode;gain:GainNode;started:number;released:boolean};
 export class TwinPlayer{
- private cache=new Map<string,AudioBuffer>();private pending=new Map<string,Promise<AudioBuffer>>();private voices=new Map<string,Voice>();private tails=new Set<Voice>();private requests=new Map<string,number>();private released=new Set<string>();private sustain=new Set<number>();private soft=new Set<number>();private seq=0;private disposed=false;private bytes=0;
+ private cache=new Map<string,AudioBuffer>();private pending=new Map<string,Promise<AudioBuffer>>();private voices=new Map<string,Voice>();private tails=new Set<Voice>();private requests=new Map<string,number>();private released=new Set<string>();private sustain=new Set<number>();private soft=new Set<number>();private seq=0;private disposed=false;private bytes=0;private warmSlots:TwinSlot[]=[];private fast=false;
  constructor(private ctx:AudioContext,private output:AudioNode,private bank:TwinBank,private onError:(message:string)=>void){}
  private async buffer(s:TwinSlot){const id=sampleId(this.bank.id,s),old=this.cache.get(id);if(old){this.cache.delete(id);this.cache.set(id,old);return old;}let p=this.pending.get(id);if(!p){p=getSample(this.bank.id,s).then(a=>{if(this.disposed)throw Error("Instrument fermé.");const b=this.ctx.createBuffer(2,a.pcm.length/2,a.rate);for(let c=0;c<2;c++){const ch=b.getChannelData(c);for(let i=0;i<ch.length;i++)ch[i]=a.pcm[i*2+c]/32768;}const bytes=b.length*8;while(this.bytes+bytes>96*1024*1024&&this.cache.size){const key=this.cache.keys().next().value!;this.bytes-=this.cache.get(key)!.length*8;this.cache.delete(key);}this.cache.set(id,b);this.bytes+=bytes;return b;}).finally(()=>this.pending.delete(id));this.pending.set(id,p);}return p;}
- async warm(progress:(n:number,total:number)=>void,signal:AbortSignal){const list=slots(this.bank).sort((a,b)=>Math.abs(b.note-60)-Math.abs(a.note-60));let done=0;for(const s of list){assertActive(signal);if(list.length>180&&Math.abs(s.note-60)>12)continue;await this.buffer(s);progress(++done,list.length);} }
+ async warm(progress:(n:number,total:number)=>void,signal:AbortSignal,fast=false){
+  this.fast=fast;const plan=slots(this.bank),example=await getSample(this.bank.id,plan[0]);assertActive(signal);
+  const bytesPerSlot=Math.max(example.pcm.length*4,Math.ceil(this.bank.seconds*example.rate*8)),max=Math.max(2,Math.floor(92*1024*1024/bytesPerSlot));
+  let list=plan;
+  if(plan.length>max){const evenly=(values:number[],count:number)=>count>=values.length?values:count===1?[values[Math.floor(values.length/2)]]:Array.from({length:count},(_,i)=>values[Math.round(i*(values.length-1)/(count-1))]);
+   // Prioritize keyboard coverage, then dynamics. Keep both pedal states.
+   const vCount=Math.max(1,Math.min(this.bank.velocities.length,Math.floor(max/Math.max(8,Math.min(this.bank.notes.length,12)*2))));
+   const notes=evenly(this.bank.notes,Math.max(1,Math.min(this.bank.notes.length,Math.floor(max/(2*vCount))))),velocities=evenly(this.bank.velocities,vCount);
+   list=[false,true].flatMap(sustain=>velocities.flatMap(velocity=>notes.map(note=>({note,velocity,sustain}))));
+  }
+  let done=0;for(const s of list){assertActive(signal);await this.buffer(s);progress(++done,list.length);}
+  this.warmSlots=list.filter(s=>this.cache.has(sampleId(this.bank.id,s)));
+  if(!this.warmSlots.length)throw Error("Impossible de précharger la banque.");
+  return {loaded:this.warmSlots.length,total:plan.length};
+ }
+ private readySlot(note:number,velocity:number,sustain:boolean){
+  if(!this.fast)return selectSlot(this.bank,note,velocity,sustain);
+  const candidates=this.warmSlots.filter(s=>s.sustain===sustain&&this.cache.has(sampleId(this.bank.id,s)));
+  const list=candidates.length?candidates:this.warmSlots;
+  return list.reduce((best,s)=>Math.abs(s.note-note)*12+Math.abs(s.velocity-velocity)<Math.abs(best.note-note)*12+Math.abs(best.velocity-velocity)?s:best);
+ }
  private release(key:string,fast=false){const v=this.voices.get(key);this.voices.delete(key);this.requests.delete(key);this.released.delete(key);if(!v)return;const t=this.ctx.currentTime;v.gain.gain.cancelScheduledValues(t);v.gain.gain.setTargetAtTime(0,t,fast?.012:.045);try{v.source.stop(t+(fast?.06:.22));}catch{}v.released=true;}
- async noteOn(ch:number,note:number,velocity:number){if(this.disposed)return;const key=ch+":"+note;this.release(key,true);const token=++this.seq;this.requests.set(key,token);const actualVelocity=this.soft.has(ch)?Math.max(1,Math.round(velocity*.8)):velocity;const slot=selectSlot(this.bank,note,actualVelocity,this.sustain.has(ch));try{const b=await this.buffer(slot);if(this.disposed||this.requests.get(key)!==token||this.ctx.state!=="running")return;
+ async noteOn(ch:number,note:number,velocity:number){if(this.disposed)return;const key=ch+":"+note;this.release(key,true);const token=++this.seq;this.requests.set(key,token);const actualVelocity=this.soft.has(ch)?Math.max(1,Math.round(velocity*.8)):velocity;const slot=this.readySlot(note,actualVelocity,this.sustain.has(ch));try{const cached=this.cache.get(sampleId(this.bank.id,slot)),b=cached||await this.buffer(slot);if(this.disposed||this.requests.get(key)!==token||this.ctx.state!=="running")return;
   if(this.tails.size>=48){const old=[...this.tails].sort((a,b)=>a.started-b.started)[0];for(const [k,v] of this.voices)if(v===old){this.voices.delete(k);this.requests.delete(k);this.released.delete(k);}try{old.source.stop();}catch{}}
   const source=this.ctx.createBufferSource(),gain=this.ctx.createGain();source.buffer=b;source.playbackRate.value=2**((note-slot.note)/12);gain.gain.value=Math.max(.12,Math.min(1.65,(actualVelocity/slot.velocity)**.75))*.6;source.connect(gain).connect(this.output);const v={source,gain,started:this.ctx.currentTime,released:false};this.voices.set(key,v);this.tails.add(v);source.onended=()=>{this.tails.delete(v);source.disconnect();gain.disconnect();if(this.voices.get(key)===v){this.voices.delete(key);this.requests.delete(key);this.released.delete(key);}};source.start();
  }catch(e){if(!this.disposed)this.onError((e as Error).message);}}
