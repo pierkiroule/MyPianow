@@ -2,9 +2,9 @@ import { it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import App from "./App";
 import StudioApp from "./app/StudioApp";
-it("renders the voice studio without opening audio, MIDI or microphone", () => {
+it("renders PianoMorphoz without opening audio, MIDI or microphone", () => {
   const html=renderToStaticMarkup(<App/>);
-  for(const label of ["Morpho Piano","Enregistreur audio USB","Naturel","Intime","Rêverie","Évasion","Labo Morpho","Nouvelle bulle","Connecter le piano","Jouer","Rythme","Retoucher","Créations"])expect(html).toContain(label);
+  for(const label of ["PianoMorphoz","Récolter","Fusionner","Jouer","Scanner le piano","Scanner un MP3/WAV","Connecter le MIDI","Studio natif, créations et installation"])expect(html).toContain(label);
   expect(html).not.toContain("Déclencheurs intelligents");
   expect(html).not.toContain("Activer la voix");
   expect(html).not.toContain("Fade in");
