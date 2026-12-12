@@ -1,0 +1,22 @@
+import {useEffect,useRef,type ReactNode,type PointerEvent as ReactPointerEvent} from "react";
+export type SheetName="volume"|"relation"|"ecos"|"creature"|"more"|"memory"|"piano"|null;
+export function gesture(dx:number,dy:number,ms:number){if(Math.abs(dx)>=42&&Math.abs(dx)>Math.abs(dy)*1.25)return dx<0?"next":"previous";if(Math.hypot(dx,dy)>16)return "cancel";return ms>=480?"hold":"tap";}
+export function BubbleGesture({children,label,disabled=false,pressed,onTap,onHold,onSwipe}:{children:ReactNode;label:string;disabled?:boolean;pressed?:boolean;onTap:()=>void;onHold?:()=>void;onSwipe?:(direction:number)=>void}){
+ const start=useRef<{x:number;y:number;at:number;pointer:number}|null>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null),handled=useRef(false);
+ function clear(){if(timer.current)clearTimeout(timer.current);timer.current=null;}
+ useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current);},[]);
+ function down(e:ReactPointerEvent<HTMLButtonElement>){if(disabled||!e.isPrimary||e.button!==0)return;clear();handled.current=false;start.current={x:e.clientX,y:e.clientY,at:performance.now(),pointer:e.pointerId};e.currentTarget.setPointerCapture(e.pointerId);if(onHold)timer.current=setTimeout(()=>{if(start.current){handled.current=true;onHold();}},500);}
+ function move(e:ReactPointerEvent<HTMLButtonElement>){const s=start.current;if(s&&Math.hypot(e.clientX-s.x,e.clientY-s.y)>16)clear();}
+ function up(e:ReactPointerEvent<HTMLButtonElement>){const s=start.current;clear();start.current=null;if(!s||s.pointer!==e.pointerId||handled.current)return;const g=gesture(e.clientX-s.x,e.clientY-s.y,performance.now()-s.at);handled.current=true;if(g==="next"||g==="previous")onSwipe?.(g==="next"?1:-1);else if(g==="tap")onTap();else if(g==="hold")(onHold||onTap)();}
+ return <button type="button" className="bubble-gesture" disabled={disabled} aria-label={label} aria-pressed={pressed} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={()=>{clear();start.current=null;handled.current=true;}} onContextMenu={e=>e.preventDefault()} onClick={e=>{if(e.detail===0)onTap();}}>{children}</button>;
+}
+export function MobileSheet({title,children,onClose}:{title:string;children:ReactNode;onClose:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null),closeRef=useRef(onClose);closeRef.current=onClose;
+ useEffect(()=>{const d=ref.current;if(!d)return;d.showModal();const before=document.body.style.overflow;document.body.style.overflow="hidden";return()=>{document.body.style.overflow=before;if(d.open)d.close();};},[]);
+ return <dialog ref={ref} className="eko-sheet" aria-label={title} onCancel={e=>{e.preventDefault();closeRef.current();}} onClick={e=>{if(e.target===e.currentTarget){const r=e.currentTarget.getBoundingClientRect();if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right)closeRef.current();}}}><div className="sheet-content"><div className="sheet-grip"/><header className="sheet-head"><h2>{title}</h2><button className="icon-btn" aria-label="Fermer" onClick={onClose}><SymbolIcon name="close"/></button></header>{children}</div></dialog>;
+}
+export type SymbolName="volume"|"relation"|"ecos"|"more"|"music"|"lab"|"memo"|"close"|"stop"|"left"|"right"|"moon"|"sun";
+export function SymbolIcon({name}:{name:SymbolName}){
+ const paths:Record<SymbolName,ReactNode>={volume:<><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12"/></>,relation:<><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></>,ecos:<><circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/></>,more:<><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,music:<><path d="M9 18V5l11-2v13"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/></>,lab:<><path d="M12 21v-9M12 15C3 15 3 5 3 5s9 0 9 10Zm0-3c0-7 9-9 9-9s1 9-9 9"/></>,memo:<><rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3h8M9 10h6m-6 4h6"/></>,close:<path d="m6 6 12 12M18 6 6 18"/>,stop:<rect x="6" y="6" width="12" height="12" rx="2"/>,left:<path d="m15 6-6 6 6 6"/>,right:<path d="m9 6 6 6-6 6"/>,moon:<path d="M20 15.5A8.6 8.6 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/>,sun:<><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3m-17-7 2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></>};
+ return <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
