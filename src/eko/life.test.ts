@@ -21,3 +21,8 @@ describe("Continuous Eko relation",()=>{
  it("presence changes probability rather than velocity",()=>{expect(relationMix(40,0).overlap).toBe(0);expect(relationMix(40,0).reply).toBe(0);expect(relationMix(40,50).overlap).toBeCloseTo(relationMix(40,100).overlap/2);});
  it("reverses foot sweep at both ends",()=>{expect(sweepRelation(99,1,.1)).toEqual({value:100,direction:-1});expect(sweepRelation(1,-1,.1)).toEqual({value:0,direction:1});expect(sweepRelation(50,1,1).value).toBe(72);});
 });
+
+describe("Harmonic support",()=>{
+ it("never adds foreign pitch classes to held chords regardless of surprise or memory",()=>{const m=emptyLearning();m.notes[1]=100000;for(const chord of [[60,64,67],[61,65,68],[62,65,69],[60]])for(const surprise of [0,50,100])for(let n=36;n<=84;n++){const pitch=affinityPitch(n,chord,[],m,60,surprise,36,84,()=>.99);expect(chord.map(x=>x%12)).toContain(pitch%12);}});
+ it("uses the most recent gesture when no keys are held",()=>{const m=emptyLearning();const recent=[60,64,67,61,65,68].map((note,at)=>({note,at,velocity:64}));expect([1,5,8]).toContain(affinityPitch(60,[],recent,m,60,100)%12);});
+});
