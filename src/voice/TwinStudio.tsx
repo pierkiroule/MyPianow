@@ -149,7 +149,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
     stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:audioIn},echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}}});mic.current=stream;assertActive(signal);
     const track=stream.getAudioTracks()[0];if(!track)throw Error("Entrée audio absente.");track.onended=()=>abort.current?.abort();input=a.createMediaStreamSource(stream);await saveBank(b,m);await refresh(b.id);void navigator.storage?.persist?.().catch(()=>{});
     let done=present.size;for(const slot of remaining){assertActive(signal);setProgress({done,total:plan.length,label:noteLabel(slot.note)+" · vélocité "+slot.velocity+(slot.sustain?" · sustain":" · normal")});
-     const s=await scanNote(a,input,out,b,slot,signal);assertActive(signal);await putSample(b.recipe?forgeSample(s,b.id,b.recipe,b.amount??.75,b.patinaSeed,pool,b.grainDensity):s);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:"Note conservée"});if(done<plan.length)await wait(500,signal);
+     const s=await scanNote(a,input,out,b,slot,signal,v=>setProgress({done,total:plan.length,label:noteLabel(slot.note)+" · reprise anti-saturation à vélocité "+v}));assertActive(signal);await putSample(b.recipe?forgeSample(s,b.id,b.recipe,b.amount??.75,b.patinaSeed,pool,b.grainDensity):s);done++;setCounts(prev=>({...prev,[b.id]:done}));setProgress({done,total:plan.length,label:s.capturedVelocity!==undefined&&s.capturedVelocity!==slot.velocity?"Note conservée · vélocité adaptée à "+s.capturedVelocity:"Note conservée"});if(done<plan.length)await wait(500,signal);
     }notice("Instrument créé : "+b.name+". Tu peux le jouer ou le métamorphoser.");setTab("forge");setSelected(b.id);
    }finally{input?.disconnect();stream?.getTracks().forEach(t=>{t.onended=null;t.stop();});if(mic.current===stream)mic.current=null;portOut.current=null;unlock();}
   });
@@ -267,7 +267,7 @@ export default function TwinStudio({onClose,initialTab="scan"}:{onClose:()=>void
   {step===2&&<section className="twin-card">
    <h2>2 · Crée ta banque sonore</h2><p>Le piano joue seul. PianoMorphoz capture ses sons réels via USB.</p>
    <label>Nom du piano<input disabled={locked} value={name} onChange={e=>setName(e.target.value)} maxLength={70}/></label>
-   <small>8 notes sources · 2 nuances · normal et sustain · 32 échantillons. Les autres touches sont reconstruites par transposition.</small>
+   <small>8 notes sources · 2 nuances · normal et sustain · 32 échantillons. Les autres touches sont reconstruites par transposition. Le scan adapte automatiquement la vélocité si le signal USB sature.</small>
    <button className="rec-primary" disabled={locked||!midiOut||!audioIn} onClick={()=>void scan(undefined,true)}>Créer ma banque</button>
    {current&&!bankReady&&<button disabled={locked||!midiOut||!audioIn||!!current.parent} onClick={()=>void scan(current,true)}>Reprendre la capture · {counts[current.id]||0}/{slots(current).length}</button>}
    {items.length>0&&<label>Mes banques<select disabled={locked} value={selected} onChange={e=>setSelected(e.target.value)}>{items.map(b=><option key={b.id} value={b.id}>{b.name} · {complete(b)?"prête":(counts[b.id]||0)+"/"+slots(b).length}</option>)}</select></label>}
