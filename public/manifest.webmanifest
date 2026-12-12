@@ -1,14 +1,14 @@
 {
   "id": "./",
-  "name": "PianoMorphoz •°",
-  "short_name": "PianoMorphoz",
-  "description": "Métamorphosez votre propre piano numérique. Récoltez, fusionnez, jouez.",
+  "name": "EkoPiano•°",
+  "short_name": "EkoPiano",
+  "description": "Faites de votre piano un monde vivant et résonant.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#111917",
-  "theme_color": "#111917",
+  "background_color": "#091613",
+  "theme_color": "#091613",
   "icons": [
     {
       "src": "morpho-icon.svg",
