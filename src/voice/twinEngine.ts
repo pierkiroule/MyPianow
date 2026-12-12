@@ -4,7 +4,7 @@ import type {GrainMaterial,GrainPool} from "./twinGrains";
 
 export type TwinRecipe="felt"|"lofi"|"reverse"|"crystal"|"mechanics"|"patina"|"grains"|"fusion";
 export type FusionLayer={id:string;recipe:Exclude<TwinRecipe,"fusion">|"instrument";amount:number;seed:number;materialId?:string;sourceBank?:string;grainMs?:number;grainDensity?:number};
-export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number;layers?:FusionLayer[];voice?:string;fidelity?:"hd"};
+export type TwinBank={id:string;name:string;created:number;notes:number[];velocities:number[];seconds:number;channel:number;source:string;recipe?:TwinRecipe;amount?:number;parent?:string;patinaSeed?:number;materialName?:string;grainMs?:number;grainDensity?:number;layers?:FusionLayer[];voice?:string;fidelity?:"hd";sampleMode?:"salamander"};
 export type TwinSlot={note:number;velocity:number;sustain:boolean};
 export type TwinSample=TwinSlot&{id:string;bank:string;rate:number;pcm:Int16Array;capturedVelocity?:number};
 interface Schema extends DBSchema{attacks:{key:string;value:{id:string;bank:string;rate:number;pcm:Int16Array};indexes:{bank:string}};banks:{key:string;value:TwinBank};samples:{key:string;value:TwinSample;indexes:{bank:string}};materials:{key:string;value:GrainMaterial};harvest:{key:string;value:GrainMaterial}}
@@ -15,7 +15,7 @@ export const harvest=async()=>await (await database()).getAll("harvest");
 export const saveHarvest=async(m:GrainMaterial)=>{await (await database()).put("harvest",m);};
 export const loadMaterial=async(bank:string)=> (await (await database()).get("materials",bank));
 export const saveBank=async(b:TwinBank,material?:GrainMaterial)=>{const d=await database(),tx=d.transaction(["banks","materials"],"readwrite");if(b.recipe==="grains"){if(material)await tx.objectStore("materials").put(material,b.id);else if(!await tx.objectStore("materials").get(b.id))throw Error("Matière source manquante.");}await tx.objectStore("banks").put(b);await tx.done;};
-export const slots=(b:TwinBank):TwinSlot[]=>[false,true].flatMap(sustain=>b.velocities.flatMap(velocity=>b.notes.map(note=>({note,velocity,sustain}))));
+export const slots=(b:TwinBank):TwinSlot[]=> (b.sampleMode==="salamander"?[false]:[false,true]).flatMap(sustain=>b.velocities.flatMap(velocity=>b.notes.map(note=>({note,velocity,sustain}))));
 export const sampleId=(bank:string,s:TwinSlot)=>[bank,s.note,s.velocity,+s.sustain].join(":");
 export const keys=async(bank:string)=>new Set(await (await database()).getAllKeysFromIndex("samples","bank",bank));
 export const getSample=async(bank:string,s:TwinSlot)=>{const a=await (await database()).get("samples",sampleId(bank,s));if(!a)throw Error("Échantillon manquant.");return a;};
@@ -31,7 +31,7 @@ export function newBank(name:string,quality:"test"|"express"|"full",source:strin
 }
 export function selectSlot(b:TwinBank,note:number,velocity:number,sustain:boolean):TwinSlot{
  const nearest=(values:number[],target:number)=>values.reduce((a,v)=>Math.abs(v-target)<Math.abs(a-target)?v:a);
- return {note:nearest(b.notes,note),velocity:nearest(b.velocities,velocity),sustain};
+ return {note:nearest(b.notes,note),velocity:nearest(b.velocities,velocity),sustain:b.sampleMode==="salamander"?false:sustain};
 }
 export class CaptureClippingError extends Error{constructor(){super("Saturation USB réelle. Réduis le niveau audio USB du piano, puis reprends la capture.");this.name="CaptureClippingError";}}
 export function packSample(channels:Float32Array[],rate:number,bank:string,slot:TwinSlot):TwinSample{
@@ -49,6 +49,38 @@ export function packSample(channels:Float32Array[],rate:number,bank:string,slot:
  const start=Math.max(0,first-Math.round(rate*.003)),pcm=new Int16Array((n-start)*2);
  for(let i=start;i<n;i++){const fade=Math.min(1,(n-i)/Math.max(1,rate*.03));for(let c=0;c<2;c++)pcm[(i-start)*2+c]=Math.round(Math.max(-1,Math.min(1,channels[c][i]*fade*trim))*32767);}
  return {...slot,id:sampleId(bank,slot),bank,rate,pcm};
+}
+export const SALAMANDER_ID="salamander-grand-v1-8";
+export const SALAMANDER_CREDIT="Salamander Grand Piano V3 — Alexander Holm (Yamaha C5), CC BY 3.0";
+export const SALAMANDER_SOURCE="https://github.com/d-buckner/salamander-piano";
+export const SALAMANDER_LICENSE="https://creativecommons.org/licenses/by/3.0/";
+const SALAMANDER_LAYERS=[1,3,5,7,9,11,13,16];
+const SALAMANDER_VELOCITIES=SALAMANDER_LAYERS.map(v=>Math.round((v-.5)*127/16));
+export function salamanderBank():TwinBank{return {id:SALAMANDER_ID,name:"Salamander Grand",created:Date.now(),notes:Array.from({length:30},(_,i)=>21+3*i),velocities:SALAMANDER_VELOCITIES.slice(),seconds:18,channel:1,source:SALAMANDER_CREDIT,fidelity:"hd",sampleMode:"salamander"};}
+export function salamanderFilename(slot:TwinSlot){const index=SALAMANDER_VELOCITIES.indexOf(slot.velocity);if(index<0||slot.note<21||slot.note>108||(slot.note-21)%3!==0||slot.sustain)throw Error("Échantillon Salamander invalide.");return ["C","Cs","D","Ds","E","F","Fs","G","Gs","A","As","B"][slot.note%12]+(Math.floor(slot.note/12)-1)+"v"+SALAMANDER_LAYERS[index]+".ogg";}
+async function fetchSalamander(file:string,signal:AbortSignal){
+ const sources=["https://d-buckner.github.io/salamander-piano/","https://cdn.jsdelivr.net/gh/d-buckner/salamander-piano@main/","https://raw.githubusercontent.com/d-buckner/salamander-piano/main/"];
+ let error:unknown;
+ for(const base of sources){assertActive(signal);const ac=new AbortController(),cancel=()=>ac.abort(),timeout=setTimeout(cancel,30000);signal.addEventListener("abort",cancel,{once:true});try{const response=await fetch(base+file,{signal:ac.signal,mode:"cors",cache:"default",credentials:"omit"});if(!response.ok)throw Error("HTTP "+response.status);const data=await response.arrayBuffer();if(data.byteLength<100||String.fromCharCode(...new Uint8Array(data,0,4))!=="OggS")throw Error("Fichier OGG invalide.");return data;}catch(e){error=e;}finally{clearTimeout(timeout);signal.removeEventListener("abort",cancel);}}
+ assertActive(signal);throw Error("Impossible de télécharger "+file+" : "+(error instanceof Error?error.message:String(error))+". Vérifie Internet puis reprends l’installation.");
+}
+export async function installSalamander(signal:AbortSignal,progress:(done:number,total:number,label:string)=>void){
+ const existing=(await banks()).find(b=>b.id===SALAMANDER_ID),b=existing||salamanderBank(),plan=slots(b),present=await keys(b.id),remaining=plan.filter(s=>!present.has(sampleId(b.id,s)));
+ assertActive(signal);await saveBank(b);void navigator.storage?.persist?.().catch(()=>{});
+ const decoder=new OfflineAudioContext(2,1,48000);let done=plan.length-remaining.length;
+ progress(done,plan.length,"Vérification de la banque locale");
+ for(const slot of remaining){assertActive(signal);const filename=salamanderFilename(slot);progress(done,plan.length,"Téléchargement · "+filename);
+  const bytes=await fetchSalamander(filename,signal);assertActive(signal);const audio=await decoder.decodeAudioData(bytes);assertActive(signal);
+  if(audio.numberOfChannels!==2||audio.duration<.1)throw Error("Échantillon stéréo invalide : "+filename);
+  const frames=Math.min(audio.length,Math.round(audio.sampleRate*b.seconds)),pcm=new Int16Array(frames*2),fadeFrames=Math.round(audio.sampleRate*.1);
+  const left=audio.getChannelData(0),right=audio.getChannelData(1);let peak=0;for(let i=0;i<frames;i++)peak=Math.max(peak,Math.abs(left[i]),Math.abs(right[i]));
+  if(!Number.isFinite(peak)||peak<.00001)throw Error("Échantillon silencieux ou invalide : "+filename);
+  // Preserve relative dynamics; only trim when float decoding exceeds PCM16 range.
+  const scale=peak>1?1/peak:1;for(let i=0;i<frames;i++){const fade=frames<audio.length?Math.min(1,(frames-i)/Math.max(1,fadeFrames)):1;pcm[i*2]=Math.round(Math.max(-1,Math.min(1,left[i]*scale*fade))*32767);pcm[i*2+1]=Math.round(Math.max(-1,Math.min(1,right[i]*scale*fade))*32767);}
+  const quota=await navigator.storage?.estimate?.();if(quota?.quota!==undefined&&quota.usage!==undefined&&quota.quota-quota.usage<pcm.byteLength*1.2+1000000)throw Error("Stockage local insuffisant. Libère de l’espace, puis reprends l’installation.");
+  assertActive(signal);await putSample({...slot,bank:b.id,id:sampleId(b.id,slot),rate:audio.sampleRate,pcm});progress(++done,plan.length,"Échantillon enregistré");
+ }
+ const checked=await keys(b.id);if(!plan.every(s=>checked.has(sampleId(b.id,s))))throw Error("Banque incomplète. Reprends l’installation.");return b;
 }
 const abortError=()=>new DOMException("Interrompu. Les notes déjà capturées sont conservées.","AbortError");
 export function assertActive(signal:AbortSignal){if(signal.aborted||document.hidden)throw abortError();}
