@@ -32,7 +32,19 @@ export function getPianoMidiAccess(refreshEmpty=false):Promise<MIDIAccess>{
  if(sharedMidi&&(!refreshEmpty||[...sharedMidi.inputs.values(),...sharedMidi.outputs.values()].some(p=>p.state==="connected")))return Promise.resolve(sharedMidi);
  let request:Promise<MIDIAccess>;
  try{request=navigator.requestMIDIAccess({sysex:false});}catch(e){return Promise.reject(e);}
- const promise=request.then(a=>{sharedMidi=a;return a;});
+ const promise=request.catch(async (error:unknown)=>{
+  sharedMidi=null;
+  const message=error instanceof Error?error.message:String(error);
+  if(!/platform dependent initialization failed/i.test(message))throw error;
+  // Some browser MIDI backends fail their first initialization. Retry serially,
+  // without requesting elevated SysEx permission or opening competing sessions.
+  for(const delay of [350,900]){
+   await new Promise<void>(resolve=>setTimeout(resolve,delay));
+   try{return await navigator.requestMIDIAccess({sysex:false});}
+   catch(next){if(!/platform dependent initialization failed/i.test(next instanceof Error?next.message:String(next)))throw next;}
+  }
+  throw Error("Le service MIDI du navigateur n’a pas pu démarrer après trois essais. Aucun port MIDI accessible. Vérifie la connexion USB et les permissions MIDI de Chrome.");
+ }).then(a=>{sharedMidi=a;return a;});
  pendingMidi=promise;
  void promise.then(()=>{if(pendingMidi===promise)pendingMidi=null;},()=>{if(pendingMidi===promise)pendingMidi=null;});
  return promise;
