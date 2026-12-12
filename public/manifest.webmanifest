@@ -2,13 +2,13 @@
   "id": "./",
   "name": "EkoPiano•°",
   "short_name": "EkoPiano",
-  "description": "Faites de votre piano un monde vivant et résonant.",
+  "description": "L’impro est une rencontre. Crée tes Ékos. Improvise avec eux.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#091613",
-  "theme_color": "#091613",
+  "background_color": "#080b0c",
+  "theme_color": "#080b0c",
   "icons": [
     {
       "src": "morpho-icon.svg",
