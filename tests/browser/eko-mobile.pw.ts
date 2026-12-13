@@ -59,3 +59,34 @@ test("MIDI activation, morphing pedal, FX and safe restoration",async({page})=>{
  await expect(page.getByRole("button",{name:"Reprendre le morphing"})).toBeVisible();
  expect((await calls()).filter(d=>d[0]===176&&d[1]===122).at(-1)?.[2]).toBe(127);
 });
+
+test("Compo imports, loops, mixes and persists audio",async({page})=>{
+ await page.getByRole("button",{name:"Explorer le labo sans piano"}).click();
+ await page.getByRole("button",{name:"Compo",exact:true}).click();
+ const wav=Buffer.alloc(44+8000*2);
+ wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(wav.length-44,40);
+ for(let i=0;i<8000;i++)wav.writeInt16LE(Math.round(1000*Math.sin(i*.2)),44+i*2);
+ const input=page.getByLabel("Ajouter des pistes");
+ await expect(input).toBeEnabled();
+ await input.setInputFiles([{name:"a.wav",mimeType:"audio/wav",buffer:wav},{name:"b.wav",mimeType:"audio/wav",buffer:wav}]);
+ await expect(page.getByText("a.wav",{exact:true})).toBeVisible();
+ await expect(page.getByText("b.wav",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Écouter le mix"}).click();
+ await expect(page.getByRole("button",{name:"Arrêter",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Son",exact:true}).first().click();
+ await expect(page.getByRole("button",{name:"Muet",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Impro",exact:true}).click();
+ await page.getByRole("button",{name:"Compo",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Écouter le mix"})).toBeVisible();
+ await page.reload();
+ await page.getByRole("button",{name:"Explorer le labo sans piano"}).click();
+ await page.getByRole("button",{name:"Compo",exact:true}).click();
+ await expect(page.getByText("a.wav",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Muet",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Retirer",exact:true}).first().click();
+ await expect(page.getByText("a.wav",{exact:true})).toHaveCount(0);
+ await input.setInputFiles({name:"broken.wav",mimeType:"audio/wav",buffer:Buffer.from("invalid audio")});
+ await expect(page.getByText("broken.wav",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Écouter le mix"}).click();
+ await expect(page.getByText("Lecture impossible",{exact:false})).toBeVisible();
+});
