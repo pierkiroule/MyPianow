@@ -1,10 +1,10 @@
-name: EkoPiano mobile regression
+name: MorphoPiano mobile regression
 on:
   push:
     branches: [feat/piano-voice]
     paths:
-      - 'src/App.tsx'
-      - 'src/eko/**'
+      - 'src/**'
+      - 'package-lock.json'
       - 'tests/browser/eko-mobile.pw.ts'
       - '.github/workflows/eko-mobile.yml'
   workflow_dispatch:
