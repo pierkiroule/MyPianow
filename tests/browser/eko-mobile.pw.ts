@@ -15,19 +15,29 @@ test.beforeEach(async({page})=>{
 });
 test("MorphoPiano mobile navigation and collection",async({page})=>{
  await expect(page.getByRole("heading",{name:"MorphoPiano•°"})).toBeVisible();
- await page.getByRole("button",{name:"Collection",exact:true}).click();
- await expect(page.getByRole("heading",{name:"Collection",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Explorer le labo sans piano"}).click();
+ await page.getByRole("button",{name:"Impro",exact:true}).click();
+ await page.getByRole("combobox",{name:"Choisir une morphose"}).selectOption("5");
  await page.getByRole("button",{name:"Marée",exact:true}).click();
- await page.getByRole("button",{name:"Studio",exact:true}).click();
- await expect(page.getByRole("heading",{name:"Marée",exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Horizon",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Personnaliser",exact:true}).click();
+ await expect(page.getByText("Réverbération",{exact:false}).first()).toBeVisible();
+ await page.getByRole("button",{name:"Effets",exact:true}).click();
+ await expect(page.getByRole("combobox",{name:"Signature Reverse simulé"})).toBeVisible();
+ await page.getByRole("combobox",{name:"Signature Reverse simulé"}).selectOption("3");
+ await page.getByRole("button",{name:"Labo",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Supprimer",exact:true})).toBeDisabled();
  await page.getByRole("button",{name:"Dupliquer",exact:true}).click();
  await expect(page.getByRole("heading",{name:"Marée — copie",exact:true})).toBeVisible();
  await page.reload();
- await page.getByRole("button",{name:"Collection",exact:true}).click();
+ await page.getByRole("button",{name:"Explorer le labo sans piano"}).click();
+ await page.getByRole("button",{name:"Impro",exact:true}).click();
+ await page.getByRole("button",{name:"Ma collection",exact:true}).click();
  await expect(page.getByRole("button",{name:"Marée — copie",exact:true})).toBeVisible();
- await page.getByRole("button",{name:"Sessions",exact:true}).click();
+ await page.getByRole("button",{name:"Compo",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Compo",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Studio",exact:true}).click();
  await expect(page.getByRole("heading",{name:"Recording Studio"})).toBeVisible();
- await expect(page.getByRole("button",{name:"Enregistrer",exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
 test("MIDI activation, morphing pedal, FX and safe restoration",async({page})=>{
